@@ -1,4 +1,4 @@
-"""渲染任务队列（进程内）。
+"""渲染任务队列（进程内执行，任务记录落盘）。
 
 同一时间只渲染一个任务，其余排队；WebUI、API、CLI 提交的任务都在这里。
 多进程或多机部署时可以换成 Redis 队列，接口保持不变。
@@ -9,13 +9,15 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+from hashlib import sha256
 from typing import Literal
 
 from shotwright.config import Settings
 from shotwright.core.ids import new_id
-from shotwright.core.store import ProjectStore
+from shotwright.core.store import ProjectStore, read_json, write_json
 from shotwright.pipeline.render import RenderCancelled, Renderer
 from shotwright.services import spend
 
@@ -25,6 +27,10 @@ JobState = Literal["queued", "running", "done", "failed", "cancelled"]
 
 MAX_FINISHED_JOBS = 200
 """保留的已结束任务数；超过时按创建时间丢弃最旧的，避免长跑服务内存持续增长。"""
+
+
+class IdempotencyConflict(ValueError):
+    """同一项目的请求键已用于其他渲染参数。"""
 
 
 @dataclass
@@ -44,8 +50,12 @@ class Job:
     sample: bool = False
     """整片样片：先用免费方式把整片跑一遍，确认节奏和文案后再正式出片。"""
 
+    request_key_hash: str | None = field(default=None, repr=False)
+
     def to_dict(self) -> dict:
-        return asdict(self)
+        data = asdict(self)
+        del data["request_key_hash"]
+        return data
 
 
 class JobManager:
@@ -56,19 +66,85 @@ class JobManager:
         self._jobs: dict[str, Job] = {}
         self._cancel: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
+        self._history = store.root / ".render-jobs"
+        self._restore()
+
+    def _record(self, job: Job) -> None:
+        write_json(self._history / f"{job.id}.json", asdict(job))
+
+    def _restore(self) -> None:
+        for path in self._history.glob("*.json"):
+            raw = read_json(path)
+            if raw is None:
+                log.warning("无法读取渲染任务记录 %s", path.name)
+                continue
+            try:
+                job = Job(**raw)
+                if job.id != path.stem or not self.store.exists(job.project_id):
+                    continue
+                if job.state in ("queued", "running"):
+                    output = self.store.project_dir(job.project_id) / "renders" / job.id
+                    result = read_json(output / "render.json")
+                    job.finished_at = time.time()
+                    if result and (output / "video.mp4").is_file():
+                        job.state, job.progress, job.message, job.result = "done", 1.0, "完成", result
+                    else:
+                        job.state, job.message = "failed", "服务重启，渲染任务已中断"
+                        job.error = job.message
+                    self._record(job)
+                self._jobs[job.id] = job
+            except (TypeError, ValueError):
+                log.warning("忽略无效渲染任务记录 %s", path.name)
+        self._prune()
 
     def submit(
-        self, project_id: str, *, allow_paid: bool = False, quality: str = "final", sample: bool = False
+        self,
+        project_id: str,
+        *,
+        allow_paid: bool = False,
+        quality: str = "final",
+        sample: bool = False,
+        idempotency_key: str | None = None,
+        validate_new: Callable[[], None] | None = None,
     ) -> Job:
         if sample:
             # 样片永远不花钱：AI 镜头改用素材检索或纯色，先把节奏和文案确认下来。
             allow_paid, quality = False, "draft"
-        job = Job(id=new_id(), project_id=project_id, allow_paid=allow_paid, quality=quality, sample=sample)
+        key_hash = sha256(idempotency_key.encode("utf-8")).hexdigest() if idempotency_key else None
         with self._lock:
+            if key_hash is not None:
+                for existing in self._jobs.values():
+                    if existing.project_id != project_id or existing.request_key_hash != key_hash:
+                        continue
+                    if (existing.allow_paid, existing.quality, existing.sample) != (
+                        allow_paid,
+                        quality,
+                        sample,
+                    ):
+                        raise IdempotencyConflict("请求键已用于不同的渲染参数")
+                    return existing
+            if validate_new is not None:
+                validate_new()
+            job = Job(
+                id=new_id(),
+                project_id=project_id,
+                allow_paid=allow_paid,
+                quality=quality,
+                sample=sample,
+                request_key_hash=key_hash,
+            )
+            self._record(job)
             self._jobs[job.id] = job
             self._cancel[job.id] = threading.Event()
             self._prune()
-        self._executor.submit(self._run, job.id)
+        try:
+            self._executor.submit(self._run, job.id)
+        except RuntimeError:
+            with self._lock:
+                job.state, job.message, job.finished_at = "failed", "无法提交渲染任务", time.time()
+                job.error = job.message
+                self._record(job)
+            raise
         return job
 
     def _prune(self) -> None:
@@ -78,6 +154,7 @@ class JobManager:
         if excess <= 0:
             return
         for job in sorted(finished, key=lambda item: item.created_at)[:excess]:
+            (self._history / f"{job.id}.json").unlink(missing_ok=True)
             self._jobs.pop(job.id, None)
             self._cancel.pop(job.id, None)
 
@@ -99,6 +176,7 @@ class JobManager:
             event.set()
             if job.state == "queued":
                 job.state, job.message, job.finished_at = "cancelled", "已取消", time.time()
+                self._record(job)
         return True
 
     def _run(self, job_id: str) -> None:
@@ -155,9 +233,12 @@ class JobManager:
         finally:
             job.finished_at = time.time()
             with self._lock:
+                if job.id in self._jobs:
+                    self._record(job)
                 self._prune()
 
     def shutdown(self) -> None:
-        for event in self._cancel.values():
-            event.set()
+        with self._lock:
+            for event in self._cancel.values():
+                event.set()
         self._executor.shutdown(wait=False, cancel_futures=True)

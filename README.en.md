@@ -166,6 +166,12 @@ shotwright bench                                          # run the quality benc
 shotwright bench --local                                  # local render benchmark: offline, free, how long one shot change takes
 ```
 
+### API and n8n
+
+Open the [local API docs](http://127.0.0.1:8000/docs) after starting Shotwright. If the server picks a different port, use the address printed at startup. The [n8n example](examples/n8n/README.md) creates a sample project, polls the render, and downloads the MP4. API clients can send an `Idempotency-Key` when submitting a render and reuse it after a timeout to get the original job. Job status survives a restart. Interrupted renders require a new submission to run again. See the [architecture guide](docs/ARCHITECTURE.md#渲染提交重试) for the retry contract.
+
+Project ZIP archives transfer settings, shots, and assets into a new project. Import limits are 2 GiB for the upload, 4 GiB for the expanded archive, 10,000 entries, and 16 MiB per JSON file.
+
 ## Configuration
 
 The easiest way is the **Settings** page in the web UI: each service's key, model and endpoint can be edited there, and saving writes back to `config.toml` and takes effect immediately without a restart; LLM and AI video services also have a one-click **Test connection** to check the key, endpoint and model name. Keys are shown only as their last four characters.

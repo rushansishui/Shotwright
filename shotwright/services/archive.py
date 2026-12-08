@@ -8,7 +8,7 @@
         assets/<子目录>/…    素材文件（和项目目录里的结构一致）
 
 不打包渲染缓存和成片：缓存可以删了重算，成片体积大且能重新渲染。导入时给项目换一个
-新 id，不会和已有的项目撞；素材按内容去重，重复导入同一个包只在库里多一个项目。
+新 id，重复导入会在库里创建独立项目。
 """
 
 from __future__ import annotations
@@ -17,8 +17,10 @@ import json
 import logging
 import re
 import shutil
+import tempfile
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 from shotwright.core.ids import new_id
@@ -29,6 +31,9 @@ log = logging.getLogger("shotwright.archive")
 
 FORMAT_VERSION = 1
 """导出包的格式版本；以后改结构时用来判断能不能导入。"""
+MAX_ENTRIES = 10_000
+MAX_EXPANDED_BYTES = 4 * 1024**3
+MAX_JSON_BYTES = 16 * 1024**2
 MANIFEST = "meta.json"
 """包里的说明文件。"""
 
@@ -71,7 +76,7 @@ def export_project(store: ProjectStore, project: Project, target: Path) -> Path:
 
 
 class ArchiveError(ValueError):
-    """导入的文件不是本工具导出的项目包。"""
+    """项目包无效、超过导入上限或无法导入。"""
 
 
 def read_manifest(source: Path) -> dict:
@@ -89,20 +94,31 @@ def read_manifest(source: Path) -> dict:
 
 def read_json_from(archive: zipfile.ZipFile, name: str) -> dict | None:
     try:
-        return json.loads(archive.read(name).decode("utf-8"))
-    except (KeyError, ValueError, UnicodeDecodeError):
+        entry = archive.getinfo(name)
+        if entry.file_size > MAX_JSON_BYTES:
+            raise ArchiveError("项目包 JSON 超过大小上限")
+        data = json.loads(archive.read(entry).decode("utf-8"))
+    except (KeyError, json.JSONDecodeError, UnicodeDecodeError):
         return None
+    return data if isinstance(data, dict) else None
 
 
 def import_project(store: ProjectStore, source: Path, *, title: str | None = None) -> Project:
     """导入一个导出包，返回新项目（新 id）。
 
-    素材按内容去重：包里和现有素材相同的文件直接复用，重复导入不会占双倍空间。
+    解包完成后才将项目移入正式目录。
     """
     source = Path(source)
-    meta = read_manifest(source)
     try:
         with zipfile.ZipFile(source) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_ENTRIES:
+                raise ArchiveError("项目包条目数超过上限")
+            if sum(entry.file_size for entry in entries) > MAX_EXPANDED_BYTES:
+                raise ArchiveError("项目包解压后超过大小上限")
+            if "project.json" not in archive.namelist():
+                raise ArchiveError("这个文件里没有 project.json，不是镜匠导出的项目包")
+            meta = read_json_from(archive, MANIFEST) or {}
             raw = read_json_from(archive, "project.json")
             if raw is None:
                 raise ArchiveError("项目包里的 project.json 读不出来")
@@ -112,44 +128,47 @@ def import_project(store: ProjectStore, source: Path, *, title: str | None = Non
             raw["revision"] = 0
             raw["cost_credits"] = 0.0
             raw["created_at"] = raw["updated_at"] = time.time()
-            for shot in raw.get("shots") or []:
-                visual = shot.get("visual") or {}
-                visual["pending"] = None
-                shot["status"], shot["error"] = "draft", None
             try:
                 project = Project.model_validate(raw)
             except ValueError as exc:
                 raise ArchiveError(f"项目包里的项目数据有问题：{exc}") from exc
+            for shot in project.shots:
+                shot.visual.pending = None
+                shot.status, shot.error = "draft", None
             if title and title.strip():
                 project.title = title.strip()[:120]
             elif meta.get("title"):
                 project.title = str(meta["title"])[:120] or project.title
 
-            store.create(project)
-            restored = 0
-            for member in archive.namelist():
-                if not member.startswith("assets/") or member.endswith("/"):
-                    continue
-                name = Path(member).name
-                if not name or name.startswith(".tmp"):
-                    continue
-                # 只解到项目目录里的 assets 下，路径里的 .. 一律丢掉。
-                try:
-                    relative = Path(member).relative_to("assets")
-                except ValueError:
-                    continue
-                parts = [part for part in relative.parts if part not in ("..", ".", "", "/", "\\")]
-                if not parts:
-                    continue
-                destination = store.assets_dir(project.id).joinpath(*parts)
-                if store.assets_dir(project.id) not in destination.parents:
-                    continue
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(member) as src, destination.open("wb") as dst:
-                    shutil.copyfileobj(src, dst)
-                restored += 1
-    except zipfile.BadZipFile as exc:
-        raise ArchiveError("不是有效的 zip 文件") from exc
+            with tempfile.TemporaryDirectory(prefix=".import-", dir=store.root) as temp:
+                staging = ProjectStore(temp)
+                staging.create(project)
+                assets = staging.assets_dir(project.id)
+                restored = 0
+                for entry in entries:
+                    member = entry.filename
+                    if not member.startswith("assets/") or entry.is_dir():
+                        continue
+                    relative = Path(member.removeprefix("assets/"))
+                    if relative.anchor or ".." in relative.parts or ":" in str(relative):
+                        continue
+                    if not relative.name or relative.name.startswith(".tmp"):
+                        continue
+                    destination = assets / relative
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(entry) as src, destination.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    restored += 1
+
+                with store.lock(project.id):
+                    target = store.project_dir(project.id)
+                    if target.exists():
+                        raise ArchiveError("导入项目 ID 已存在")
+                    staging.project_dir(project.id).rename(target)
+    except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError) as exc:
+        raise ArchiveError("不是有效的 zip 文件，或项目包无法解压") from exc
+    except OSError as exc:
+        raise ArchiveError("无法写入项目包素材，请检查文件名、磁盘空间和目录权限") from exc
     log.info("导入项目为 %s（%d 个素材文件）", project.id, restored)
     return store.load(project.id)
 

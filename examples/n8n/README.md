@@ -1,13 +1,13 @@
 # Shotwright × n8n 演示
 
-手动开始 → 创建虚构冷萃咖啡示例项目 → 提交免费样片 → 每五秒查询进度 → 输出项目、MP4 和字幕地址。
+手动开始 → 创建虚构冷萃咖啡示例项目 → 提交样片 → 每五秒查询进度 → 输出项目、MP4 和字幕地址 → 下载 MP4。
 
 ## 使用
 
 1. 在 Shotwright 项目目录运行 `shotwright serve`，确认终端显示的服务地址。默认地址为 `http://127.0.0.1:8000`。
 2. 在 n8n 的工作流菜单选择 Import from File，导入 `shotwright-sample.json`。
 3. 打开“连接设置”节点，将 `baseUrl` 改为 n8n 能访问的 Shotwright 地址。地址末尾不要加 `/`。可将 `language` 改为 `en-US`。
-4. 执行整个工作流。完成后打开“成片地址”节点，查看 `projectUrl`、`videoUrl` 和 `subtitlesUrl`。
+4. 执行整个工作流。在“成片地址”节点查看 `projectUrl`、`videoUrl` 和 `subtitlesUrl`。在“下载 MP4”节点的二进制输出中查看或下载 `video`，也可以将它交给后续的存储节点。
 
 ## 网络连接
 
@@ -28,4 +28,4 @@ n8n Cloud 需要可访问的服务地址。演示优先使用本地 n8n，远程
 
 ## 验证情况
 
-已检查 JSON 结构、节点连接以及对应 Shotwright 路由。尚未在实际 n8n 实例中导入执行。
+已用 Docker 中的 n8n 2.43.5 导入并执行完整工作流，确认「下载 MP4」节点收到 `video/mp4` 二进制输出。联调使用独立的 Shotwright 临时项目目录和静音配音。

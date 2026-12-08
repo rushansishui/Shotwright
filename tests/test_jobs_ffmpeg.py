@@ -82,3 +82,40 @@ def test_ffmpeg_runs_normally_without_cancel(tmp_path):
     out = tmp_path / "ok.mp4"
     ffmpeg.run_ffmpeg(["-f", "lavfi", "-i", "testsrc2=size=64x64:rate=10", "-t", "1", str(out)])
     assert out.is_file() and out.stat().st_size > 0
+
+
+def test_restart_retains_interrupted_job_without_resubmitting(store, settings, monkeypatch):
+    from shotwright.core.models import Project
+
+    project = store.create(Project(title="重启测试"))
+    jobs = JobManager(store, settings, executor=_NoopExecutor())
+    submitted = jobs.submit(project.id, allow_paid=True, idempotency_key="retry-render")
+
+    def unexpected_submit(*args, **kwargs):
+        pytest.fail("启动时不能自动重提可能收费的渲染任务")
+
+    executor = _NoopExecutor()
+    monkeypatch.setattr(executor, "submit", unexpected_submit)
+    restored = JobManager(store, settings, executor=executor)
+    job = restored.submit(project.id, allow_paid=True, idempotency_key="retry-render")
+    assert job.id == submitted.id
+    assert job.state == "failed"
+    assert job.error == "服务重启，渲染任务已中断"
+
+
+def test_restart_recovers_published_render(store, settings):
+    from shotwright.core.models import Project
+    from shotwright.core.store import write_json
+
+    project = store.create(Project(title="已完成"))
+    jobs = JobManager(store, settings, executor=_NoopExecutor())
+    submitted = jobs.submit(project.id)
+    output = store.render_dir(project.id, submitted.id)
+    (output / "video.mp4").write_bytes(b"rendered")
+    write_json(output / "render.json", {"render_id": submitted.id})
+
+    restored = JobManager(store, settings, executor=_NoopExecutor())
+    job = restored.get(submitted.id)
+    assert job is not None
+    assert job.state == "done"
+    assert job.result == {"render_id": submitted.id}

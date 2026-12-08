@@ -91,7 +91,16 @@ def test_upload_candidates_and_render(client, tmp_path):
     visual = r.json()["shots"][1]["visual"]
     assert len(visual["candidates"]) == 2 and visual["selected"] == visual["candidates"][0]
 
-    job = client.post(f"/api/v2/projects/{pid}/renders").json()
+    url = f"/api/v2/projects/{pid}/renders"
+    headers = {"Idempotency-Key": "render-order-1"}
+    submitted = client.post(url, headers=headers)
+    assert submitted.status_code == 202
+    job = submitted.json()
+    replay = client.post(url, headers=headers)
+    assert replay.status_code == 202 and replay.json()["id"] == job["id"]
+    assert "request_key_hash" not in job
+    assert client.post(url, headers=headers, json={"quality": "draft"}).status_code == 409
+    assert client.post(url, headers={"Idempotency-Key": "x" * 129}).status_code == 422
     status = client.get(f"/api/v2/renders/{job['id']}").json()
     assert status["state"] == "done", status
     video = client.get(f"/api/v2/projects/{pid}/renders/{job['id']}/video.mp4")
