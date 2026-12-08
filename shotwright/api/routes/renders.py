@@ -5,12 +5,14 @@ from __future__ import annotations
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
 from shotwright.api.context import ApiContext
+from shotwright.api.jobs import IdempotencyConflict
 from shotwright.api.schemas import RenderRequest
 from shotwright.core.store import ProjectNotFound, read_json
 from shotwright.providers import registry
@@ -26,7 +28,13 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
     # ---- 渲染 ---------------------------------------------------------------
 
     @api.post("/projects/{project_id}/renders", status_code=202)
-    def start_render(project_id: str, body: RenderRequest | None = None):
+    def start_render(
+        project_id: str,
+        body: RenderRequest | None = None,
+        idempotency_key: Annotated[
+            str | None, Header(alias="Idempotency-Key", max_length=128, pattern=r"^[!-~]+$")
+        ] = None,
+    ):
         """``confirm_charge: true`` 时，没有画面的 AI 镜头会提交收费生成；否则改用素材检索。
 
         ``sample: true`` 是整片样片：一律不收费、用草稿档，先把整片跑一遍确认节奏和文案。
@@ -34,14 +42,26 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         if not store.exists(_id(project_id)):
             raise ProjectNotFound(project_id)
         body = body or RenderRequest()
-        if body.confirm_charge and not body.sample and readiness.generation_locked(store.load(project_id)):
-            raise HTTPException(409, readiness.LOCKED_MESSAGE)
-        return jobs.submit(
-            project_id,
-            allow_paid=body.confirm_charge and not body.sample,
-            quality=body.quality,
-            sample=body.sample,
-        ).to_dict()
+
+        def validate_new() -> None:
+            if (
+                body.confirm_charge
+                and not body.sample
+                and readiness.generation_locked(store.load(project_id))
+            ):
+                raise HTTPException(409, readiness.LOCKED_MESSAGE)
+
+        try:
+            return jobs.submit(
+                project_id,
+                allow_paid=body.confirm_charge and not body.sample,
+                quality=body.quality,
+                sample=body.sample,
+                idempotency_key=idempotency_key,
+                validate_new=validate_new,
+            ).to_dict()
+        except IdempotencyConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @api.get("/projects/{project_id}/renders")
     def list_renders(project_id: str):

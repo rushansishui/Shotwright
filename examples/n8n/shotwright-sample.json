@@ -159,7 +159,29 @@
         300
       ],
       "parameters": {
-        "jsCode": "const job = $input.first().json;\nconst base = $('连接设置').first().json.baseUrl.replace(/\\/$/, '');\nconst path = `${base}/api/v2/projects/${job.project_id}/renders/${job.id}`;\nreturn [{json: {projectId: job.project_id, jobId: job.id, state: job.state,\n projectUrl: `${base}/#/p/${job.project_id}`, videoUrl: `${path}/video.mp4`, subtitlesUrl: `${path}/subtitles.srt`, result: job.result}}];"
+        "jsCode": "const job = $input.first().json;\nconst base = $('连接设置').first().json.baseUrl.replace(/\\/$/, '');\nconst renderId = job.result?.render_id;\nif (!renderId) throw new Error('渲染已完成，但缺少成片 ID');\nconst path = `${base}/api/v2/projects/${job.project_id}/renders/${renderId}`;\nreturn [{json: {projectId: job.project_id, jobId: job.id, renderId, state: job.state,\n projectUrl: `${base}/#/p/${job.project_id}`, videoUrl: `${path}/video.mp4`, subtitlesUrl: `${path}/subtitles.srt`, result: job.result}}];"
+      }
+    },
+    {
+      "id": "42553710-0d97-471b-bf80-b5457c4b7269",
+      "name": "下载 MP4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        300
+      ],
+      "parameters": {
+        "url": "={{ $json.videoUrl }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "video"
+            }
+          }
+        }
       }
     }
   ],
@@ -253,6 +275,17 @@
         [
           {
             "node": "等待五秒",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "成片地址": {
+      "main": [
+        [
+          {
+            "node": "下载 MP4",
             "type": "main",
             "index": 0
           }

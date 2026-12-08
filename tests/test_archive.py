@@ -116,3 +116,32 @@ def test_safe_name_strips_unsafe_characters():
     assert archive.safe_name('a:b*c?d"e<f>g|h') == "abcdefgh"
     assert archive.safe_name("   ") == "shotwright-project"
     assert len(archive.safe_name("长" * 200)) == 80
+
+
+def test_import_rejects_expanded_size_before_creating_project(store, tmp_path, monkeypatch):
+    target = tmp_path / "large.zip"
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("project.json", Project(title="test").model_dump_json())
+        zf.writestr("assets/large.bin", b"a" * 4096)
+    monkeypatch.setattr(archive, "MAX_EXPANDED_BYTES", 4096)
+    with pytest.raises(archive.ArchiveError, match="解压后超过大小上限"):
+        archive.import_project(store, target)
+    assert list(store.root.iterdir()) == []
+
+
+def test_import_cleans_partial_extraction(store, tmp_path, monkeypatch):
+    target = tmp_path / "partial.zip"
+    with zipfile.ZipFile(target, "w") as zf:
+        zf.writestr("project.json", Project(title="test").model_dump_json())
+        zf.writestr("assets/a.bin", b"first")
+        zf.writestr("assets/b.bin", b"second")
+
+    def fail_after_writing(src, dst):
+        dst.write(src.read())
+        if dst.name.endswith("b.bin"):
+            raise OSError("disk full")
+
+    monkeypatch.setattr(archive.shutil, "copyfileobj", fail_after_writing)
+    with pytest.raises(archive.ArchiveError, match="无法写入"):
+        archive.import_project(store, target)
+    assert list(store.root.iterdir()) == []
