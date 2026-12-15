@@ -8,7 +8,9 @@
 
 Shotwright 以"镜头"为核心：文案被拆成一个个镜头，每个镜头可以单独选择画面来源（素材库检索、AI 生成、上传图片或视频），可以替换、锁定、单独重做。改一个镜头，只会重新渲染这个镜头，再加上最后的拼接导出。
 
-> 当前版本：v0.5.1。v0.4「商品广告」与「视频质量专项」的功能已全部开发完成，正在实测（用提示词改画面需要支持视频改视频的模型，如 Seedance 2.5）。v0.5「交付与效率」已完成首次启动向导、界面配置服务、多家 AI 视频服务、剪辑页、审片页、关键帧默认先行、生成前检查、整片样片、单镜头花费上限、品牌包与主体库、Windows 安装包（桌面窗口、国内下载加速）、示例项目和免费大模型（智谱 GLM-4.7-Flash、本地 Ollama），其余在做。路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+> **当前版本 [v1.0.1](https://github.com/rushansishui/Shotwright/releases/tag/v1.0.1)** · [工作区与升级](#工作区与升级) · [版本说明](docs/RELEASE_1.0.1.md)
+>
+> 在工作区统一管理项目、查看渲染和 AI 生成记录、查找素材、核对费用，并设置自动备份。
 
 **⬇️ Windows 一键安装：[下载 Shotwright-setup.exe](https://github.com/rushansishui/Shotwright/releases/latest/download/Shotwright-setup.exe)**（Windows 10 / 11 64 位，双击安装，不用另装任何环境）· [所有版本](https://github.com/rushansishui/Shotwright/releases)
 
@@ -47,7 +49,7 @@ pip install -e ".[dev]" && shotwright serve --open
 | 配音、字幕、音乐到成片 | 同一流程里自动完成 | 自动完成 | 自动完成 | 要自己在画布上搭 | 自动完成 | 手动或用 AI 功能逐项加 |
 | 花钱前 | 检查容易翻车的描述，列出每个镜头的预计费用，可设单镜头花费上限 | — | — | — | — | — |
 | 多语言版本 | 一键翻译出其他语言版本，画面共用 | 可出英文配音版本 | — | — | — | — |
-| 怎么用 | 网页界面、REST API、命令行，Windows 安装包 | 网页、桌面版、Docker、命令行、MCP | Windows 一键整合包、Docker | 打开网页即用 | 打开网页或 App 即用 | 安装 App 即用 |
+| 怎么用 | 网页界面、REST API、命令行、Windows 安装包、Docker | 网页、桌面版、Docker、命令行、MCP | Windows 一键整合包、Docker | 打开网页即用 | 打开网页或 App 即用 | 安装 App 即用 |
 | 花费 | 用自己的 API Key，每笔花费有记录 | 用自己的 API Key，也能只用免费素材和免费配音 | 用自己的 API Key 或本地 ComfyUI | 积分制，有年卡 | 积分制，有会员 | 基础功能免费，部分功能需会员 |
 | 项目和素材 | 存在自己电脑上 | 存在自己电脑上 | 存在自己电脑上 | 在平台上 | 在平台上 | 本地或云空间 |
 
@@ -68,7 +70,40 @@ pip install -e ".[dev]" && shotwright serve --open
 - **模型中立**：文字、图片、视频、配音都可以换不同厂家，用你自己的 Key，不绑定任何一家，也不会因为某家涨价就停工。
 - **本地运行、数据自己拿着**：MIT 开源，项目、素材、日志都在自己电脑上；不填任何 Key 也能先跑通。
 
-完整功能清单（30 条，含边界情况和每个按钮的行为）见 [docs/FEATURES.md](docs/FEATURES.md)。
+创作与剪辑功能详见 [docs/FEATURES.md](docs/FEATURES.md)。
+
+## 工作区与升级
+
+打开顶部的「工作区」，或访问 [本机工作区](http://127.0.0.1:8000/#/workspace)。如果启动时端口变了，请使用终端显示的地址并加上 `/#/workspace`。
+
+| 页面 | 可以做什么 |
+|---|---|
+| 项目管理 | 搜索标题、脚本、分镜和提示词，按标签筛选，收藏、置顶、恢复历史版本或找回误删的项目 |
+| 任务中心 | 按状态筛选渲染任务，查看耗时、执行记录和失败原因，预览或下载成片。切换到「AI 生成」查看图片和视频请求 |
+| 素材中心 | 查找图片、视频和音频，检查文件是否缺失 |
+| 费用分析 | 按项目、模型和日期查看费用，核对估算、确认金额和退款 |
+
+任务统计基于当前列表，每类最多 200 条。只有未授权付费的失败或已取消渲染可直接重试。远程请求显示「待核对」时，先查看供应商记录，避免重复付费。
+
+### 从旧版本升级
+
+1. 暂停编辑和生成，关闭旧服务并备份配置与整个数据目录。Windows 安装版默认使用 `%LOCALAPPDATA%\Shotwright`，源码版默认项目目录为 `storage/projects`。Docker 请保留整个 `/data` 挂载目录。
+2. 新配置模板已开启 SQLite。旧配置没有该设置时默认关闭。编辑现有 `config.toml`，已有 `[database]` 段时只修改其中的 `mode`。环境变量 `SHOTWRIGHT_DATABASE_MODE` 优先于配置文件。
+
+```toml
+[database]
+mode = "on"
+```
+
+3. 重启服务，进入「工作区 → 项目管理 → 备份恢复」执行健康检查。首次建立索引可能需要一些时间。已有 0.9.x 和 1.0.0 工作区继续使用数据库结构 `0004`。
+
+**删除前请确认模式。** 只有 `on` 模式下从界面删除项目才会进入回收站。`off` 和 `shadow` 模式下会直接删除项目文件。
+
+### 备份与恢复
+
+- SQLite 保存索引、任务、偏好和费用。项目内容仍在 `project.json`，媒体保存在磁盘上。`shotwright db backup` 只备份数据库。需要保存项目和媒体时，请创建**完整工作区备份**。
+- 自动备份默认关闭。启用后默认每 24 小时备份一次，保留最近 3 份，服务运行期间才会执行。手动备份不参加自动清理。重要备份请另存到其他磁盘。
+- 换机时，把可信的完整备份按原 ID 目录名复制到新工作区备份页显示的目录中，刷新后选「异地恢复」。恢复会创建独立副本。退出服务后，将 `SHOTWRIGHT_STORAGE` 指向页面返回的项目目录再启动。配置、密钥和备份计划需另行设置。
 
 ## 界面
 
@@ -116,9 +151,9 @@ AI 写文案、AI 视频 / 图片和配音都在云端完成，本机只负责�
 
 **Windows 安装包**：[下载最新版 Shotwright-setup.exe](https://github.com/rushansishui/Shotwright/releases/latest/download/Shotwright-setup.exe)（或在 [Releases](https://github.com/rushansishui/Shotwright/releases/latest) 页面下载带版本号的 `Shotwright-<版本>-setup.exe`），双击安装，不需要管理员权限，也不用另装 Python、Node.js 和 FFmpeg（都已打包在内）。装好后从开始菜单或桌面图标打开，界面显示在独立的桌面窗口里（用系统自带的 WebView2，Windows 11 自带，Windows 10 一般随 Edge 更新已装好），关掉窗口就停止服务；电脑上没有 WebView2 时自动改用浏览器打开。想用自己的浏览器时，从开始菜单的「Shotwright (Browser)」打开。配置、项目和日志放在 `%LOCALAPPDATA%\Shotwright`（开始菜单里的「Shotwright Data」），卸载和升级都不会删掉。遇到问题可以在命令行运行 `Shotwright.exe doctor` 检查环境。
 
-> 安装包暂未做代码签名，双击时 Windows 可能提示「Windows 已保护你的电脑」：点「更多信息」→「仍要运行」即可。
+> Windows 安装包尚未签名。安装 v1.0.1 前，在下载目录运行 `Get-FileHash .\Shotwright-setup.exe -Algorithm SHA256`，与 [GitHub 发布的校验值](https://github.com/rushansishui/Shotwright/releases/download/v1.0.1/Shotwright-setup.exe.sha256) 比对。如果不一致，请勿运行。
 
-发布新版本（维护者）：把 `pyproject.toml` 和 `web/package.json` 里的版本号改成一样的新版本并推到 `main`，然后 `git tag v<版本>` 再 `git push origin v<版本>`。GitHub Actions 会先检查标签和两处版本号是否一致，再自动打包、安装测试，并把安装包附到 Release 上，上面的下载链接自动指向最新版。想要国内镜像直链时，在仓库的 Actions 设置里配好兼容 S3 的对象存储（腾讯云 COS、阿里云 OSS 等，见 `.github/workflows/release-windows.yml` 里「Upload to China mirror」一步的说明），发版时会自动上传，Release 说明里会带上国内地址。
+发布新版本（维护者）：同步更新 `pyproject.toml`、`shotwright/__init__.py`、`web/package.json` 和 `web/package-lock.json` 中的项目版本号并推到 `main`，然后 `git tag v<版本>` 再 `git push origin v<版本>`。GitHub Actions 会先检查标签和前后端包版本号是否一致，再自动打包、安装测试，并把安装包附到 Release 上，上面的下载链接自动指向最新版。想要国内镜像直链时，在仓库的 Actions 设置里配好兼容 S3 的对象存储（腾讯云 COS、阿里云 OSS 等，见 `.github/workflows/release-windows.yml` 里「Upload to China mirror」一步的说明），发版时会自动上传，Release 说明里会带上国内地址。
 
 自己打包：在仓库根目录运行 `powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1`（需要 Python 3.11+、Node.js 20+ 和 [Inno Setup 6.5+](https://jrsoftware.org/isdl.php)；FFmpeg 会自动下载固定版本并校验），安装包输出到 `dist\installer\`。
 
@@ -210,7 +245,7 @@ AI 视频（Seedance）和 AI 图片（Seedream）与豆包同属火山方舟，
 
 - [架构说明](docs/ARCHITECTURE.md)：分层、数据模型、渲染流水线、Provider 插件
 - [渲染基准](BENCHMARK.md)：改一个镜头只重渲一个镜头的实测数据与复现方式
-- [完整功能清单](docs/FEATURES.md)：30 条功能的细节和边界情况
+- [创作与剪辑功能](docs/FEATURES.md)（含边界情况）
 - [参与开发](CONTRIBUTING.md)：环境、测试、改动规范
 - [路线图](docs/ROADMAP.md)
 - [参考 MoneyPrinterTurbo 的移植清单](docs/PORTING.md)

@@ -2,12 +2,15 @@
 
 脚本以仓库自绘的虚构冷萃咖啡样片为母版，制作中文通勤版和英文广告版。两条成片使用同一组商品插画，输出 MP4、SRT 和花费 JSON。默认使用静音配音进行离线验证。加上 `--voice edge` 可通过联网 Edge TTS 合成中英文配音。
 
+使用 Shotwright [v1.0.1](../../README.md#工作区与升级) 时，可在服务地址后加 `/#/workspace`，进入「任务中心」查看渲染进度、执行记录和成片。
+
 ## 运行
 
 在工程根目录安装 Shotwright 并确认 FFmpeg 可用。分别在两个 PowerShell 窗口运行下面的命令。服务启动时会显示实际端口。
 
 ```powershell
-$env:SHOTWRIGHT_STORAGE = Join-Path $env:TEMP ("shotwright-opc-" + [guid]::NewGuid())
+$env:SHOTWRIGHT_STORAGE = Join-Path (Join-Path $env:TEMP ("shotwright-opc-" + [guid]::NewGuid())) "projects"
+$env:SHOTWRIGHT_DATABASE_MODE = "on"
 python -m shotwright --config config.e2e.toml serve --port 8874
 ```
 
