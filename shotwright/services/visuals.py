@@ -26,6 +26,7 @@ from shotwright.core.models import (
     TakeKind,
 )
 from shotwright.core.store import ProjectStore, read_json, write_json
+from shotwright.db.requests import tracked_generate
 from shotwright.media.ffmpeg import MediaError, concat_videos, extract_frame, probe
 from shotwright.providers import registry
 from shotwright.providers.base import (
@@ -865,6 +866,10 @@ def generate_ai_candidate(
     if reference_video is not None:
         meta["edited_from"] = shot.visual.selected or ""
 
+    generate = tracked_generate(
+        store, settings, project.id, shot.id, "video_gen", provider_id, provider.generate
+    )
+
     def remember_task(task_id: str) -> None:
         """任务 id 一拿到就落盘。这里直接用 store 的锁与最新项目，避免覆盖并发编辑。"""
         with store.lock(project.id):
@@ -937,7 +942,7 @@ def generate_ai_candidate(
         ) -> tuple[Path, list[float]]:
             if not extend:
                 reserve(wanted)
-                path = provider.generate(
+                path = generate(
                     text,
                     aspect=project.canvas.aspect,
                     duration=wanted,
@@ -968,6 +973,7 @@ def generate_ai_candidate(
                 kwargs,
                 tail,
                 reserve,
+                generate,
             )
 
         try:
@@ -1058,6 +1064,7 @@ def _generate_extended(
     extra: dict | None = None,
     tail_prompt: str | None = None,
     reserve: Callable[[float], None] | None = None,
+    generate=None,
 ) -> tuple[Path, list[float]]:
     """``extra`` 只用于第一段（例如参考图）；后面的段从上一段最后一帧接着生成。
 
@@ -1084,7 +1091,7 @@ def _generate_extended(
                     raise
                 # 已付费的片段仍可交付，剩余时长由镜头渲染的补足方式处理。
                 break
-        path = provider.generate(
+        path = (generate or provider.generate)(
             text,
             aspect=project.canvas.aspect,
             duration=length,
@@ -1157,13 +1164,16 @@ def generate_image_candidate(
         if references:
             meta["references"] = ",".join(ref.asset_id for ref in used_refs)
         # AI 图片也是收费调用，和 AI 视频共用同一个并发上限。
+        generate = tracked_generate(
+            store, settings, project.id, shot.id, "image_gen", provider_id, provider.generate
+        )
         with limits.limit("ai", settings.ai_concurrency):
             if references:
-                path = provider.generate(
+                path = generate(
                     prompt, aspect=project.canvas.aspect, output=work / "gen", references=references
                 )
             else:
-                path = provider.generate(prompt, aspect=project.canvas.aspect, output=work / "gen")
+                path = generate(prompt, aspect=project.canvas.aspect, output=work / "gen")
         asset = _register_media(
             store,
             project,
@@ -1216,11 +1226,14 @@ def generate_subject_image(
                     )
                 except MediaError as exc:
                     log.warning("项目 %s：参考图 %s 无法读取，跳过：%s", project.id, image, exc)
+        generate = tracked_generate(
+            store, settings, project.id, "subject-" + code, "image_gen", provider_id, provider.generate
+        )
         with limits.limit("ai", settings.ai_concurrency):
             if references:
-                path = provider.generate(prompt, aspect="1:1", output=work / "gen", references=references)
+                path = generate(prompt, aspect="1:1", output=work / "gen", references=references)
             else:
-                path = provider.generate(prompt, aspect="1:1", output=work / "gen")
+                path = generate(prompt, aspect="1:1", output=work / "gen")
         asset = _register_media(
             store,
             project,
@@ -1252,6 +1265,8 @@ def refresh_candidates(
     * ``keyframes``：AI 视频镜头先出几张关键帧图片（2–3），选中一张作首帧后再生成视频；
     * ``quality``：草稿档用较低分辨率生成 AI 视频，更快更省钱。
     """
+    if project.product_ad is not None and shot.id in project.product_ad.sources:
+        raise ProviderError("商品镜头使用登记的真实素材，不能生成或替换画面")
     index = next((i for i, s in enumerate(project.shots) if s.id == shot.id), -1) + 1
     log.info(
         "项目 %s 镜头 %d：开始%s（%s）",
@@ -1380,6 +1395,22 @@ def record_spend(
         store.save(latest)
         project.cost_credits = latest.cost_credits
         project.revision = latest.revision
+        if settings.database_mode == "on":
+            from shotwright.db.engine import writer
+            from shotwright.db.resources import record_charge
+
+            model = settings.provider_settings(kind, provider_id).get("model", provider_id)
+            with writer(store.root) as db:
+                record_charge(
+                    db,
+                    f"generation:{project.id}:{latest.revision}",
+                    project.id,
+                    provider_id,
+                    model,
+                    kind,
+                    amount,
+                    latest.updated_at,
+                )
     if asset_id:
         take = shot.visual.take(asset_id)
         if take is not None:

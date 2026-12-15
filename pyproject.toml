@@ -1,11 +1,14 @@
 [project]
 name = "shotwright"
-version = "0.5.1"
+version = "1.0.1"
 description = "Shotwright 镜匠：以分镜为核心的短视频生成工具，AI 生成画面与素材混剪"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
+    "filelock>=3.16",
+    "sqlalchemy>=2.0,<3",
+    "alembic>=1.13,<2",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.7",

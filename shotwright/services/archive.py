@@ -165,6 +165,7 @@ def import_project(store: ProjectStore, source: Path, *, title: str | None = Non
                     if target.exists():
                         raise ArchiveError("导入项目 ID 已存在")
                     staging.project_dir(project.id).rename(target)
+                    store.invalidate_summary(project.id)
     except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError) as exc:
         raise ArchiveError("不是有效的 zip 文件，或项目包无法解压") from exc
     except OSError as exc:

@@ -4,20 +4,36 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+import time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.background import BackgroundTask
 
 from shotwright.api.context import ApiContext
 from shotwright.api.jobs import IdempotencyConflict
 from shotwright.api.schemas import RenderRequest
-from shotwright.core.store import ProjectNotFound, read_json
+from shotwright.core.store import ProjectNotFound, read_json, sha256_file, write_json
 from shotwright.providers import registry
 from shotwright.providers.base import ProviderError
 from shotwright.services import publish, readiness
+
+
+class ProductShotReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["pass", "reject"]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class ProductReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reviewer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    shots: dict[str, ProductShotReview] = Field(min_length=1, max_length=60)
 
 
 def register(api: APIRouter, ctx: ApiContext) -> None:
@@ -87,6 +103,46 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         if not jobs.cancel(_id(job_id)):
             raise HTTPException(409, "任务已结束或不存在")
         return {"ok": True}
+
+    @api.get("/projects/{project_id}/renders/{render_id}/product-review")
+    def get_product_review(project_id: str, render_id: str):
+        with store.lock(_id(project_id)):
+            project = store.load(project_id)
+            directory = store.project_dir(project_id) / "renders" / _id(render_id)
+            review = read_json(directory / "product-review.json")
+            if not review:
+                raise HTTPException(404, "此成片还没有商品审核记录")
+            video = directory / "video.mp4"
+            review["current"] = (
+                review["revision"] == project.revision
+                and video.is_file()
+                and sha256_file(video) == review["video_sha256"]
+            )
+            return review
+
+    @api.put("/projects/{project_id}/renders/{render_id}/product-review")
+    def save_product_review(project_id: str, render_id: str, body: ProductReview):
+        with store.lock(_id(project_id)):
+            project = store.load(project_id)
+            directory = store.project_dir(project_id) / "renders" / _id(render_id)
+            output = read_json(directory / "render.json")
+            video = directory / "video.mp4"
+            if not output or not video.is_file():
+                raise HTTPException(404, "成片不存在")
+            if output["revision"] != project.revision:
+                raise HTTPException(409, "项目已修改，请重新渲染后审核")
+            if project.product_ad is None or set(body.shots) != set(project.product_ad.sources):
+                raise HTTPException(422, "请逐一审核所有受保护商品镜头")
+            review = {
+                **body.model_dump(mode="json"),
+                "render_id": render_id,
+                "revision": project.revision,
+                "video_sha256": sha256_file(video),
+                "approved": all(shot.verdict == "pass" for shot in body.shots.values()),
+                "reviewed_at": time.time(),
+            }
+            write_json(directory / "product-review.json", review)
+            return {**review, "current": True}
 
     @api.get("/projects/{project_id}/renders/{render_id}/{name}")
     def render_file(project_id: str, render_id: str, name: str):

@@ -116,6 +116,7 @@ def save_draft(store: ProjectStore, project_id: str, asset_id: str, draft: dict)
             "saved_at": time.time(),
         }
         write_json(path, data)
+        store.invalidate_summary(project_id)
     return data["draft"]
 
 
@@ -227,6 +228,7 @@ def start(
             log.exception("识别素材 %s 失败", asset_id)
             write_json(path, {"state": "failed", "error": f"识别失败：{exc}"})
         finally:
+            store.invalidate_summary(project.id)
             with _running_lock:
                 _running.pop(key, None)
 

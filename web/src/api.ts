@@ -45,7 +45,7 @@ const BASE = "/api/v2";
 
 export class ApiError extends Error {}
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(BASE + path, {
     ...init,
     headers: {
@@ -116,6 +116,13 @@ export const api = {
   languages: () => request<LanguageInfo[]>("/languages"),
   versions: (id: string) => request<VersionInfo[]>(`/projects/${id}/versions`),
   createVersion: (id: string, language: string) => request<Project>(`/projects/${id}/versions`, json("POST", { language })),
+  projectPage: (origin: "create" | "cut", q: string, cursor: string | null) => {
+    const params = new URLSearchParams({ origin, q, limit: "20" });
+    if (cursor) params.set("cursor", cursor);
+    return request<{ items: ProjectSummary[]; next_cursor: string | null; total: number }>(
+      `/projects/page?${params}`,
+    );
+  },
   listProjects: () => request<ProjectSummary[]>("/projects"),
   getProject: (id: string) => request<Project>(`/projects/${id}`),
   /** 建一个示例项目（插画画面，不用 Key、不花钱就能渲染）。 */

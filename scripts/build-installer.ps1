@@ -98,7 +98,7 @@ if (-not (Test-Path $py)) {
 $extra = if ($NoAsr) { '.[desktop]' } else { '.[asr,desktop]' }
 Write-Host "[build] 安装依赖 $extra + pyinstaller + pip-licenses"
 Invoke-Checked $py -m pip install --upgrade pip
-Invoke-Checked $py -m pip install $extra pyinstaller pip-licenses
+Invoke-Checked $py -m pip install $extra pyinstaller "pip-licenses>=5,<6"
 
 # ---- 网页界面 ----------------------------------------------------------------
 Write-Host '[build] 构建网页界面'

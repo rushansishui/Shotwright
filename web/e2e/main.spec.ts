@@ -165,6 +165,17 @@ test.describe("Shotwright 主流程", () => {
     await page.getByRole("button", { name: /直接生成分镜|Skip the script/ }).click();
     await expect(page.getByRole("alert")).toContainText(/没有填写|unfilled/);
     await expect(page.getByRole("button", { name: /仍然生成|Create anyway/ })).toBeVisible();
+    await page.locator("#subject").fill(
+      "制作一条约 15 秒的商品广告。商品为【雾蓝色随行杯】，容量【350毫升】，" +
+      "杯身外观以实拍素材为准。片尾显示【查看商品详情】。价格：【待补充：实际售价】。",
+    );
+    await page.getByRole("button", { name: /直接生成分镜|Skip the script/ }).click();
+    await expect(page.getByRole("alert")).toContainText(/还有 1 处|1 .*fields are still unfilled/);
+    await page.locator("#subject").fill(
+      "制作一条约 15 秒的商品广告。商品为【雾蓝色随行杯】，容量【350毫升】，" +
+      "杯身外观以实拍素材为准。片尾显示【查看商品详情】。全片不展示售价和优惠。",
+    );
+    await expect(page.getByRole("alert")).toHaveCount(0);
     // 填入例子后不再提醒。
     await page.getByRole("button", { name: /填入例子|Fill in example/ }).click();
     await expect(page.getByRole("alert")).toHaveCount(0);

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
+import math
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
@@ -33,9 +37,8 @@ from shotwright.pipeline import voice as voice_stage
 from shotwright.pipeline.render_types import RenderError
 from shotwright.providers import registry
 from shotwright.providers.base import ProviderError, ProviderNotConfigured
-from shotwright.services import archive as archive_service
-from shotwright.services import brief as brief_service
 from shotwright.services import (
+    ad_variants,
     checkup,
     localize,
     prompting,
@@ -47,10 +50,13 @@ from shotwright.services import (
     storyboard,
     visuals,
 )
+from shotwright.services import archive as archive_service
+from shotwright.services import brief as brief_service
 from shotwright.services import cost as cost_service
 from shotwright.services import inspect as inspect_service
 from shotwright.services import titles as titles_service
 from shotwright.services.duplicate import duplicate_project
+from shotwright.services.project_summary import cover_source, summarize
 
 
 def register(api: APIRouter, ctx: ApiContext) -> None:
@@ -64,73 +70,55 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
 
     @api.get("/projects")
     def list_projects():
-        result = []
-        for p in store.list():
-            latest = publish.latest_render(store, p.id)
-            source = _cover_source(p)
-            result.append(
-                {
-                    "id": p.id,
-                    "title": p.title or p.subject or "未命名项目",
-                    "shots": len(p.shots),
-                    "aspect": p.canvas.aspect,
-                    "language": languages.normalize(p.language),
-                    "group": p.group or p.id,
-                    "origin": _origin(p),
-                    "updated_at": p.updated_at,
-                    "created_at": p.created_at,
-                    # 最近一次成片：时长、生成时间，以及之后有没有再改过项目。
-                    "render": (
-                        {
-                            "id": latest["render_id"],
-                            "duration": latest.get("duration"),
-                            "created_at": latest["created_at"],
-                            "stale": latest.get("revision") != p.revision,
-                        }
-                        if latest
-                        else None
-                    ),
-                    # 剪辑任务还没生成镜头时，从任务列表回到剪辑页要用到原片的素材 id。
-                    "source_asset": next(
-                        (a.id for a in p.assets.values() if a.kind in ("video", "audio")), None
-                    )
-                    if not p.shots
-                    else None,
-                    # 封面：最近的成片或第一个有画面的镜头；地址带上来源，换了来源浏览器会重新取。
-                    "cover": f"/api/v2/projects/{p.id}/cover?k={source[1]}" if source else None,
-                }
-            )
-        return result
+        return [summarize(store, p) for p in store.list()]
 
-    def _origin(p: Project) -> str:
-        """任务来自创作还是剪辑。旧版剪辑页建的项目没有记 origin：有原声镜头、或识别过原片的算剪辑。"""
-        if p.origin == "cut" or any(s.speech == "original" for s in p.shots):
-            return "cut"
-        transcripts = store.project_dir(p.id) / "cache" / "transcripts"
-        if not p.subject and not p.idea and transcripts.is_dir() and any(transcripts.iterdir()):
-            return "cut"
-        return "create"
+    catalog = ctx.catalog
 
-    def _cover_source(project: Project) -> tuple[Path, str] | None:
-        """封面取自哪个文件：最近的成片，没有成片时用第一个有画面的镜头。返回（文件, 缓存键）。"""
-        latest = publish.latest_render(store, project.id)
-        if latest:
-            video = store.project_dir(project.id) / "renders" / latest["render_id"] / "video.mp4"
-            return video, f"r{latest['render_id']}"
-        for shot in project.shots:
-            visual = shot.visual
-            asset = project.assets.get(visual.selected or "") if visual.mode != "color" else None
-            if asset is not None and asset.kind in ("image", "video"):
-                path = store.asset_path(project, asset.id)
-                if path.is_file():
-                    return path, f"a{asset.id}"
-        return None
+    @api.get("/projects/page")
+    def project_page(
+        origin: Literal["create", "cut"] = "create",
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        q: Annotated[str, Query(max_length=512)] = "",
+        cursor: Annotated[str | None, Query(max_length=1024)] = None,
+    ):
+        query = q.strip().lower()
+        scope = hashlib.sha256((origin + ":" + query).encode()).hexdigest()
+        after = None
+        if cursor is not None:
+            try:
+                raw = base64.b64decode(cursor, altchars=b"-_", validate=True)
+                values = json.loads(raw.decode())
+                if not isinstance(values, list):
+                    raise ValueError
+                stamp, pid, expected = values
+                if (
+                    type(stamp) not in (float, int)
+                    or not math.isfinite(stamp)
+                    or not isinstance(pid, str)
+                    or expected != scope
+                ):
+                    raise ValueError
+                after = (float(stamp), _id(pid))
+            except (ValueError, OverflowError, HTTPException) as exc:
+                raise HTTPException(422, "分页游标无效，请刷新列表") from exc
+        total, rows = catalog.page(origin, query, after, limit)
+        next_cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1]
+            data = json.dumps([last["updated_at"], last["id"], scope])
+            next_cursor = base64.urlsafe_b64encode(data.encode()).decode()
+        return {
+            "items": rows[:limit],
+            "next_cursor": next_cursor,
+            "has_more": next_cursor is not None,
+            "total": total,
+        }
 
     @api.get("/projects/{project_id}/cover")
     def project_cover(project_id: str):
         """项目封面（480 像素宽的 JPEG），按来源缓存。"""
         project = store.load(_id(project_id))
-        source = _cover_source(project)
+        source = cover_source(store, project, publish.latest_render(store, project.id))
         if source is None:
             raise HTTPException(404, "项目还没有画面")
         path, key = source
@@ -553,6 +541,22 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             project = store.load(project_id)
             return duplicate_project(store, project, title=body.title if body else None)
 
+    @api.post("/projects/{project_id}/ad-variants", status_code=201)
+    def create_ad_variants(
+        project_id: str,
+        body: ad_variants.AdVariants,
+        idempotency_key: Annotated[
+            str | None, Header(alias="Idempotency-Key", max_length=128, pattern=r"^[!-~]+$")
+        ] = None,
+    ):
+        """Create editable product-ad projects from explicitly supplied market copy."""
+        try:
+            return ad_variants.submit(store, _id(project_id), body, idempotency_key)
+        except ad_variants.BatchConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ad_variants.VariantError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @api.get("/projects/{project_id}/versions")
     def list_versions(project_id: str):
         """同一个视频的所有语言版本（包括自己）。"""
@@ -585,7 +589,12 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             raise HTTPException(409, "这个项目正在渲染，请等它结束，或加 ?force=true 强制删除")
         for job in active:
             jobs.cancel(job.id)
-        store.delete(pid)
+        if settings.database_mode == "on":
+            from .management import trash
+
+            trash(ctx, pid)
+        else:
+            store.delete(pid)
 
     # ---- 费用预估 ------------------------------------------------------------
 

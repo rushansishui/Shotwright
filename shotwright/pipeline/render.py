@@ -193,6 +193,11 @@ class Renderer:
         project = self.store.load(project_id)
         if not project.shots:
             raise RenderError("项目里还没有镜头")
+        if project.product_ad is not None:
+            for source in project.product_ad.sources.values():
+                path = self.store.asset_path(project, source.asset_id)
+                if not path.is_file() or sha256_file(path) != source.sha256:
+                    raise RenderError(f"商品素材 {source.asset_id} 缺失或已被修改，请恢复登记的原文件")
         self._report(0.0, "准备画面")
         original_revision = project.revision
         self._prepare_visuals(project)
@@ -288,6 +293,7 @@ class Renderer:
             project_snapshot=project,
         )
         write_json(output_dir / "render.json", result.to_dict())
+        self.store.invalidate_summary(project.id)
         self._report(1.0, "完成")
         return result
 

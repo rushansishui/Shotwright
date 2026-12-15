@@ -11,3 +11,11 @@ __pycache__
 config.toml
 *.bak-*
 tests
+web/storage
+web/test-results
+web/playwright-report
+dist
+build
+docker-data
+.env*
+*.log

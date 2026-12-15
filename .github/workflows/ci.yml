@@ -86,6 +86,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: E2E
         working-directory: web
+        env:
+          SHOTWRIGHT_DATABASE_MODE: "on"
         run: npm run e2e
       - name: Upload traces
         if: failure()

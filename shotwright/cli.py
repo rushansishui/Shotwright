@@ -262,6 +262,26 @@ def cmd_render(args) -> int:
     def progress(value: float, message: str) -> None:
         print(f"\r[{value * 100:5.1f}%] {message:<24}", end="", flush=True)
 
+    if settings.database_mode == "on":
+        import time
+
+        from shotwright.api.durable_jobs import DurableJobs
+
+        store.load(args.project)
+        queue = DurableJobs(store, settings)
+        try:
+            job = queue.submit(args.project, allow_paid=args.allow_paid, offline=args.offline)
+            while job.state in ("queued", "running"):
+                progress(job.progress, job.message)
+                time.sleep(0.5)
+                job = queue.get(job.id)
+            if job.state != "done":
+                raise RuntimeError(job.error or job.message)
+            print()
+            print(store.render_dir(args.project, job.id) / "video.mp4")
+            return 0
+        finally:
+            queue.shutdown()
     result = Renderer(store, settings, progress=progress, allow_paid=args.allow_paid).render(args.project)
     print()
     reused = sum(1 for s in result.stages if s.reused)
@@ -300,6 +320,20 @@ def cmd_spend(args) -> int:
         )
     else:
         print(spend.format_receipt(project, metrics))
+    return 0
+
+
+def cmd_ad_variants(args) -> int:
+    import json
+    from pathlib import Path
+
+    from shotwright.services import ad_variants
+
+    _settings, store = _store(args)
+    request = ad_variants.AdVariants.model_validate_json(Path(args.manifest).read_text(encoding="utf-8-sig"))
+    print(
+        json.dumps(ad_variants.submit(store, args.project, request, args.idempotency_key), ensure_ascii=False)
+    )
     return 0
 
 
@@ -464,6 +498,12 @@ def cmd_doctor(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_database(args) -> int:
+    from shotwright.db.index import run_command
+
+    return run_command(load_settings(args.config).storage_dir, args.action, args.file)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="shotwright", description="Shotwright 镜匠：以分镜为核心的短视频生成工具"
@@ -471,6 +511,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", help="配置文件路径（默认 ./config.toml）")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    database = sub.add_parser("db", help="离线项目索引管理")
+    database.add_argument(
+        "action", choices=["migrate", "rebuild-index", "status", "verify", "backup", "restore"]
+    )
+    database.add_argument("--file", type=Path, help="restore 使用的数据库备份文件")
+    database.set_defaults(func=cmd_database)
 
     serve = sub.add_parser("serve", help="启动 API 和网页界面")
     serve.add_argument("--host", default="127.0.0.1")
@@ -571,6 +618,12 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--out", help="结果目录（默认 storage/bench）")
     bench.add_argument("--compare", help="与这次结果对比（默认与最近一次对比）")
     bench.set_defaults(func=cmd_bench)
+
+    variants_parser = sub.add_parser("ad-variants", help="从商品广告母版批量派生可编辑变体")
+    variants_parser.add_argument("project")
+    variants_parser.add_argument("manifest", help="UTF-8 JSON 批次文件")
+    variants_parser.add_argument("--idempotency-key", help="重复提交时复用已有批次回执")
+    variants_parser.set_defaults(func=cmd_ad_variants)
 
     spend_parser = sub.add_parser("spend", help="打印花费回执：每个镜头花了多少、哪几版白花了")
     spend_parser.add_argument("project")

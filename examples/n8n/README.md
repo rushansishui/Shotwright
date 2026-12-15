@@ -29,3 +29,16 @@ n8n Cloud 需要可访问的服务地址。演示优先使用本地 n8n，远程
 ## 验证情况
 
 已用 Docker 中的 n8n 2.43.5 导入并执行完整工作流，确认「下载 MP4」节点收到 `video/mp4` 二进制输出。联调使用独立的 Shotwright 临时项目目录和静音配音。
+
+## 批量商品广告变体
+
+现有示例可作为每条变体的渲染流程。先按 [OPC 演示](../opc/README.md) 准备母版项目和 JSON 请求，再按下列步骤组装父流程。
+
+1. HTTP Request 节点将请求发到 `POST /api/v2/projects/{母版ID}/ad-variants`。Body 选 JSON，填入批次对象。关闭创建节点自动重试。
+2. Split Out 节点拆分 `variants`，再用 Loop Over Items 按每批 1 条调用子流程。传入当前项的 `id` 和 Shotwright 的 `baseUrl`。
+3. 在子流程中把现有「创建示例项目」换成子工作流触发器，使用输入的项目 ID 调用「提交样片渲染」。配置固定渲染参数和 `Idempotency-Key`，例如 `opc-draft-v1`。幂等键在项目内生效，调整渲染参数或开始下一轮修改时用新键。
+4. 子流程沿用等待、轮询和下载节点。使用 `GET /api/v2/projects/{id}/spend` 取回该条广告的费用统计。失败项保留项目 ID 和渲染任务 ID，可单独处理。
+
+渲染状态和下载路径的响应结构与现有样片相同。父流程的变体 POST、渲染与下载可用同一份 [Python HTTP 演示](../opc/demo.py) 验证。
+
+也可直接导入 [批量变体提交工作流](shotwright-ad-variants.json)。在「连接设置」填写服务地址、母版 ID，并把演示导出的批次对象粘贴到 `manifest`。末节点返回每条草稿渲染的任务 ID 和项目 ID，可交给下游轮询 `GET /api/v2/renders/{任务ID}`。此工作流在提交阶段结束。需要将轮询和下载纳入同一次执行时，可按上面的父子流程步骤接入。

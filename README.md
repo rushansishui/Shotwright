@@ -235,3 +235,7 @@ Shotwright 是一个全新编写的项目，部分设计和实现参考了 [Mone
 
 [MIT](LICENSE)。内置字体（Noto Sans SC / KR / Thai、Noto Serif SC、站酷快乐体、站酷庆科黄油体、马善政毛笔楷书）均使用 SIL Open Font License 1.1，可免费商用（见 [resources/fonts](resources/fonts)）。
 
+
+## 商品广告批量生产
+
+从同一商品广告母版派生同语种广告钩子和本地化变体，共用已审核画面，分别编辑、渲染并查询费用。支持 REST、CLI 和 n8n 编排。参见 [端到端演示](examples/opc/README.md) 和 [API 与实施方案](docs/OPC.md)。

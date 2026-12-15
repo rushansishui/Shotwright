@@ -35,6 +35,7 @@ DEFAULT_PROVIDERS = {
 class Settings:
     storage_dir: Path = field(default_factory=lambda: Path("storage/projects"))
     fonts_dir: Path = DEFAULT_FONTS_DIR
+    database_mode: str = "off"
     ffmpeg: str = "ffmpeg"
     ffprobe: str = "ffprobe"
     proxy: str | None = None
@@ -94,6 +95,10 @@ def load_settings(path: str | Path | None = None) -> Settings:
 
     app = data.get("app", {})
     settings = Settings()
+    mode = os.environ.get("SHOTWRIGHT_DATABASE_MODE") or data.get("database", {}).get("mode", "off")
+    if mode not in ("off", "shadow", "on"):
+        raise ValueError("database.mode 必须是 off、shadow 或 on")
+    settings.database_mode = mode
     settings.config_path = config_path.resolve()
     storage = os.environ.get("SHOTWRIGHT_STORAGE") or app.get("storage_dir")
     if storage:

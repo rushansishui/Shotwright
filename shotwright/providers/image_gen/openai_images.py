@@ -23,6 +23,10 @@ SEEDREAM_SIZES = {"9:16": "1440x2560", "16:9": "2560x1440", "1:1": "2048x2048"}
 OPENAI_SIZES = {"9:16": "1024x1792", "16:9": "1792x1024", "1:1": "1024x1024"}
 
 
+class ImageEndpointUnavailable(ProviderError):
+    """The provider explicitly rejected the selected image endpoint."""
+
+
 class OpenAIImages:
     def __init__(self, settings: dict[str, str], *, label: str, sizes: dict[str, str]):
         self.label = label
@@ -62,7 +66,7 @@ class OpenAIImages:
             try:
                 path = self._generate(prompt, aspect=aspect, output=output, references=refs)
             except ProviderError as exc:
-                if not refs or isinstance(exc, UnconfirmedTaskError):
+                if not refs or isinstance(exc, (UnconfirmedTaskError, ImageEndpointUnavailable)):
                     raise
                 # 请求被拒绝（4xx）不扣费：多半是模型不支持参考图（例如 3.0 文生图），去掉参考图再试一次。
                 paid_task.log.warning("%s 不接受参考图，改为只用文字生成：%s", self.label, exc)
@@ -97,6 +101,12 @@ class OpenAIImages:
             if status >= 500 or 300 <= status < 400:
                 raise UnconfirmedTaskError(f"{self.label} 返回 HTTP {status}，可能已经扣费")
             if status >= 400:
+                detail = paid_task.error_detail(response, self.api_key)
+                if "endpoint that is currently closed or temporarily unavailable" in detail.lower():
+                    raise ImageEndpointUnavailable(
+                        f"{self.label} 当前图片生成端点不可用。请在「服务设置 → AI 图片」检查模型或接入点，"
+                        f"也可上传商品原图继续制作。HTTP {status}，{detail}"
+                    )
                 raise ProviderError(
                     paid_task.rejection_message(self.label, response, self.api_key, self.model)
                 )

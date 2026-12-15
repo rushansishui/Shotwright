@@ -19,15 +19,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+from filelock import FileLock
+
 from shotwright.core.models import ASSET_FOLDERS, Asset, AssetFolder, AssetKind, Project, validate_id
+
+
+class RevisionConflict(ValueError):
+    pass
 
 
 class ProjectNotFound(KeyError):
@@ -80,8 +88,9 @@ class ProjectStore:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
-        self._locks: dict[str, threading.RLock] = {}
+        self._locks: dict[str, FileLock] = {}
         self._locks_guard = threading.Lock()
+        self.index_failed = False
 
     # ---- 路径 ---------------------------------------------------------------
 
@@ -148,37 +157,90 @@ class ProjectStore:
                 self.save(project)
             return changed
 
-    def lock(self, project_id: str) -> threading.RLock:
+    def lock(self, project_id: str) -> FileLock:
+        # Keep locks outside project directories so deletion and staged imports work on Windows.
+        validate_id(project_id)
         with self._locks_guard:
-            return self._locks.setdefault(project_id, threading.RLock())
+            if project_id not in self._locks:
+                path = self.root / ".locks" / f"{project_id}.lock"
+                if path.resolve() != path:
+                    raise ValueError("项目锁路径越界")
+                self._locks[project_id] = FileLock(path, timeout=15, is_singleton=True)
+            return self._locks[project_id]
 
     # ---- 项目 ---------------------------------------------------------------
 
     def exists(self, project_id: str) -> bool:
         return (self.project_dir(project_id) / "project.json").is_file()
 
+    def _check_writable(self, pid: str) -> None:
+        trash = self.root / ".trash"
+        if any((trash / (pid + suffix)).exists() for suffix in ("", ".purge", ".purged")):
+            raise ProjectNotFound(pid)
+
     def create(self, project: Project) -> Project:
-        directory = self.project_dir(project.id)
-        if (directory / "project.json").exists():
-            raise FileExistsError(project.id)
-        (directory / "assets").mkdir(parents=True, exist_ok=True)
-        return self.save(project)
+        with self.lock(project.id):
+            self._check_writable(project.id)
+            directory = self.project_dir(project.id)
+            if (directory / "project.json").exists():
+                raise FileExistsError(project.id)
+            assets = directory / "assets"
+            created = not directory.exists()
+            made_assets = not assets.exists()
+            try:
+                assets.mkdir(parents=True, exist_ok=True)
+                return self._write_project(project)
+            except Exception:
+                # Never remove pre-existing files, including staged assets.
+                for path, made in ((assets, made_assets), (directory, created)):
+                    if made:
+                        try:
+                            path.rmdir()
+                        except OSError:
+                            pass
+                raise
 
     def load(self, project_id: str) -> Project:
         path = self.project_dir(project_id) / "project.json"
         if not path.is_file():
             raise ProjectNotFound(project_id)
-        return Project.model_validate_json(path.read_text(encoding="utf-8"))
+        project = Project.model_validate_json(path.read_text(encoding="utf-8"))
+        # Older files without timestamps must retain a stable position across reads.
+        if "updated_at" not in project.model_fields_set:
+            project.updated_at = path.stat().st_mtime
+        if "created_at" not in project.model_fields_set:
+            project.created_at = project.updated_at
+        return project
 
     def save(self, project: Project) -> Project:
         with self.lock(project.id):
-            project.revision += 1
-            project.updated_at = time.time()
-            atomic_write_text(
-                self.project_dir(project.id) / "project.json",
-                project.model_dump_json(indent=2),
-            )
+            self._check_writable(project.id)
+            if self.exists(project.id):
+                if self.load(project.id).revision != project.revision:
+                    raise RevisionConflict(project.id)
+            elif project.revision:
+                raise ProjectNotFound(project.id)
+            else:
+                # Compatibility for callers saving a new revision-zero object.
+                return self.create(project)
+            return self._write_project(project)
+
+    def _write_project(self, project: Project) -> Project:
+        updated = project.model_copy(update={"revision": project.revision + 1, "updated_at": time.time()})
+        atomic_write_text(self.project_dir(project.id) / "project.json", updated.model_dump_json(indent=2))
+        project.revision, project.updated_at = updated.revision, updated.updated_at
+        self.invalidate_summary(project.id)
         return project
+
+    def invalidate_summary(self, project_id: str) -> None:
+        """独立标记让 CLI 和其他进程的修改在下次列表查询时可见。"""
+        try:
+            changes = self.root / ".shotwright" / "changes"
+            if changes.is_dir() and changes.resolve() == changes:
+                (changes / f"{validate_id(project_id)}.{uuid.uuid4().hex}").touch(exist_ok=False)
+        except OSError:
+            self.index_failed = True
+            logging.getLogger(__name__).warning("无法登记项目索引变化", exc_info=True)
 
     def list(self) -> list[Project]:
         projects = []
@@ -192,10 +254,12 @@ class ProjectStore:
         return projects
 
     def delete(self, project_id: str) -> None:
-        directory = self.project_dir(project_id)
-        if not (directory / "project.json").is_file():
-            raise ProjectNotFound(project_id)
-        shutil.rmtree(directory)
+        with self.lock(project_id):
+            directory = self.project_dir(project_id)
+            if not (directory / "project.json").is_file():
+                raise ProjectNotFound(project_id)
+            shutil.rmtree(directory)
+            self.invalidate_summary(project_id)
 
     # ---- 素材 ---------------------------------------------------------------
 

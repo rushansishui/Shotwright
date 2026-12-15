@@ -13,7 +13,7 @@ import {
 import { providerName, useI18n } from "../i18n";
 import type { MessageKey } from "../messages";
 import { useFrameLoop } from "../useFrameLoop";
-import type { LanguageInfo, Project, ProjectSummary, ProviderInfo, TranscriptData } from "../types";
+import type { LanguageInfo, Project, ProviderInfo, TranscriptData } from "../types";
 import { Icon } from "./Controls";
 import { ProjectList } from "./ProjectList";
 
@@ -57,19 +57,11 @@ function CutUpload() {
   const [language, setLanguage] = useState("auto");
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
   const [provider, setProvider] = useState("");
-  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
-  const loadProjects = () =>
-    api
-      .listProjects()
-      .then((all) => setProjects(all.filter((p) => p.origin === "cut")))
-      .catch(() => setProjects([]));
-
   useEffect(() => {
     api.languages().then(setLanguages).catch(() => undefined);
-    loadProjects();
     api
       .providers()
       .then((all) => {
@@ -219,10 +211,8 @@ function CutUpload() {
         compact
         title={t("cut.recent")}
         empty={t("cut.recentEmpty")}
-        projects={projects ?? []}
-        loading={projects === null}
+        origin="cut"
         onError={setError}
-        onChanged={loadProjects}
       />
     </main>
   );
