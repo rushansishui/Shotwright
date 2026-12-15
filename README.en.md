@@ -8,7 +8,9 @@ An open-source AI short-video tool that runs on your own machine: the script is 
 
 Shotwright is built around the *shot*. The script is split into shots, and each shot picks its own visual source (stock search, AI generation, or your own uploaded image or video). Any shot can be replaced, locked or redone by itself. Change one shot and only that shot is re-rendered, plus the final assembly.
 
-> Current version: v0.5.1. All v0.4 "product ads" and "video quality" features are built and being tested (editing a clip with a prompt needs a model that supports video-to-video, such as Seedance 2.5). In v0.5 "delivery and efficiency", the first-run wizard, configuring services in the UI, the extra AI video services, the Cut page, the review page, keyframes first by default, the pre-generation check, the free whole-cut preview, per-shot spend limits, brand packs and the subject library, the Windows installer (desktop window, mirror downloads for mainland China), the sample project and free text models (Zhipu GLM-4.7-Flash, local Ollama) are done; the rest is in progress. See the [roadmap](docs/ROADMAP.md).
+> **Current release [v1.0.1](https://github.com/rushansishui/Shotwright/releases/tag/v1.0.1)** · [Workspace and upgrades](#workspace-and-upgrades) · [Release notes in Chinese](docs/RELEASE_1.0.1.md)
+>
+> Use the workspace to organize projects, track renders and AI generation requests, find assets, review costs and schedule backups.
 
 **⬇️ One-click Windows install: [Download Shotwright-setup.exe](https://github.com/rushansishui/Shotwright/releases/latest/download/Shotwright-setup.exe)** (Windows 10 / 11 64-bit, just run it, nothing else to install) · [All releases](https://github.com/rushansishui/Shotwright/releases)
 
@@ -46,7 +48,7 @@ It produces a video without any API key (sample project + free stock + Edge voic
 | Voice, subtitles, music to final cut | Automatic, in one flow | Automatic | Automatic | Automatic | Automatic | — |
 | Before you pay | Flags prompts that tend to fail, shows each shot's estimated cost, per-shot spend limits | — | Budget cap and approval for costly steps | — | Cost shown before each generation | — |
 | Language versions | One click, visuals shared | English voice-over versions | — | — | — | — |
-| How you use it | Web UI, REST API, CLI, Windows installer | Web, desktop app, Docker, CLI, MCP | Driven by an AI coding assistant (Claude Code, Cursor, …) | Windows one-click package, Docker | In the browser | In the browser |
+| How you use it | Web UI, REST API, CLI, Windows installer, Docker | Web, desktop app, Docker, CLI, MCP | Driven by an AI coding assistant (Claude Code, Cursor, …) | Windows one-click package, Docker | In the browser | In the browser |
 | Cost | Your own API keys, every charge logged | Your own API keys, or free stock and free voices only | Your own API keys or local models | Your own API keys or local ComfyUI | Subscription with monthly credits, free tier with watermark | Subscription |
 | Projects and assets | On your machine | On your machine | On your machine | On your machine | On the platform | On the platform |
 
@@ -63,7 +65,44 @@ Which to pick: with only a product image and a need for many sales videos fast, 
 - **Model-neutral**: swap vendors for text, image, video and voice, with your own keys; nothing is locked to one provider.
 - **Local and open**: MIT, projects, assets and logs stay on your machine, and it runs without any API key.
 
-Full feature list (30 items, with edge cases) in [docs/FEATURES.en.md](docs/FEATURES.en.md).
+For creation and editing details, see [docs/FEATURES.en.md](docs/FEATURES.en.md).
+## Workspace and upgrades
+
+Open **Workspace** in the top navigation or visit the [local workspace](http://127.0.0.1:8000/#/workspace). If the server selects another port, append `/#/workspace` to the address it prints.
+
+| Page | What you can do |
+|---|---|
+| Projects | Search titles, scripts, shots and prompts. Filter by tag, pin favorites, restore versions and recover deleted projects. |
+| Jobs | Filter renders by status, inspect elapsed time, events and errors, and preview or download videos. Switch to **AI generation** for image and video requests. |
+| Assets | Find images, videos and audio and check for missing files. |
+| Costs | Review costs by project, model and date. Reconcile estimates, confirmed amounts and refunds. |
+
+Counts cover the displayed list, up to 200 records per category. Only failed or cancelled renders without paid authorization can be retried directly. Check unresolved requests with the provider before resubmitting.
+
+### Upgrading an existing workspace
+
+1. Pause editing and generation, close the old service and back up the configuration and data directory. Windows installations use `%LOCALAPPDATA%\Shotwright` by default. Source builds use `storage/projects` for projects. Preserve the entire `/data` mount for Docker.
+2. New configuration templates enable SQLite. Older configurations without this setting default to off. Add the following section to `config.toml` or edit the existing one. The environment variable `SHOTWRIGHT_DATABASE_MODE` takes precedence.
+
+```toml
+[database]
+mode = "on"
+```
+
+3. Restart and run **Workspace → Projects → Backups → Check health**. Initial indexing can take time. Workspaces from 0.9.x and 1.0.0 keep schema `0004`.
+
+**Check the mode before deleting projects.** Only `on` sends projects deleted from the UI to Trash. Both `off` and `shadow` delete project files directly.
+
+### Backup and recovery
+
+- SQLite stores indexes, jobs, preferences and costs. Project content remains in `project.json` and media stays on disk. The `shotwright db backup` command saves only the database. Create a **full workspace backup** to include projects and media.
+- Automatic backups are disabled by default. Once enabled, the default schedule keeps three copies at 24-hour intervals while the service runs. Manual backups are retained. Keep a separate copy on another drive.
+- To move computers, copy a trusted backup folder with its original ID into the backup directory shown in the new workspace. Refresh and select **Restore migrated copy**. Recovery creates a separate copy. Stop the service, point `SHOTWRIGHT_STORAGE` to the returned project directory and restart. Configure credentials and backup schedules separately.
+
+## Product ad variants
+
+Create localized versions and alternate hooks from one approved master. Each variant can be edited and rendered independently. See the [end-to-end demo](examples/opc/README.md) and [n8n workflows](examples/n8n/README.md).
+
 ## Screenshots
 
 **Create a new video**: describe the idea in a few sentences, the AI turns it into a full brief from the template for the video type, then writes an editable script, and the storyboard is generated from that script; your projects are listed on the right.
@@ -110,9 +149,9 @@ Most disk space goes to assets: projects using AI video and 1080p stock footage 
 
 **Windows installer**: [download the latest Shotwright-setup.exe](https://github.com/rushansishui/Shotwright/releases/latest/download/Shotwright-setup.exe) (or the versioned `Shotwright-<version>-setup.exe` from the [Releases](https://github.com/rushansishui/Shotwright/releases/latest) page) and run it. No admin rights needed, and no separate Python, Node.js or FFmpeg install (they are bundled). Open it from the Start menu or desktop icon: the app opens in its own desktop window (using the system WebView2, built into Windows 11 and installed with Edge on Windows 10); closing the window stops the server. Without WebView2 it falls back to your browser. To use your own browser, open "Shotwright (Browser)" from the Start menu. Settings, projects and logs live in `%LOCALAPPDATA%\Shotwright` (“Shotwright Data” in the Start menu) and survive uninstalls and upgrades. If something goes wrong, run `Shotwright.exe doctor` in a terminal to check the environment.
 
-> The installer is not code-signed yet, so Windows may show "Windows protected your PC". Click "More info" → "Run anyway".
+> The Windows installer is unsigned. Before installing v1.0.1, run `Get-FileHash .\Shotwright-setup.exe -Algorithm SHA256` in the download folder and compare the result with the [published checksum](https://github.com/rushansishui/Shotwright/releases/download/v1.0.1/Shotwright-setup.exe.sha256). Do not run the installer if the values differ.
 
-Publishing a release (maintainers): set the same new version in `pyproject.toml` and `web/package.json` and push to `main`, then `git tag v<version>` and `git push origin v<version>`. GitHub Actions checks that the tag and both version numbers match, then builds and tests the installer and attaches it to the Release; the download link above always points to the newest one.
+Publishing a release (maintainers): update the project version in `pyproject.toml`, `shotwright/__init__.py`, `web/package.json` and `web/package-lock.json` and push to `main`, then `git tag v<version>` and `git push origin v<version>`. GitHub Actions checks that the tag matches the Python and web package versions, then builds and tests the installer and attaches it to the Release; the download link above always points to the newest one.
 
 To build it yourself, run `powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1` from the repository root (needs Python 3.11+, Node.js 20+ and [Inno Setup 6.5+](https://jrsoftware.org/isdl.php); a pinned FFmpeg version is downloaded and checksum-verified automatically). The installer lands in `dist\installer\`.
 
@@ -206,7 +245,7 @@ These documents are currently in Chinese.
 
 - [Architecture](docs/ARCHITECTURE.md): layers, data model, render pipeline, provider plugins
 - [Render benchmark](BENCHMARK.md): measured cost of changing one shot, and how to reproduce it
-- [Full feature list](docs/FEATURES.en.md): details and edge cases for all 30 features
+- [Creation and editing features](docs/FEATURES.en.md)
 - [Contributing](CONTRIBUTING.md): setup, tests, change rules
 - [Roadmap](docs/ROADMAP.md)
 - [Porting notes from MoneyPrinterTurbo](docs/PORTING.md)
