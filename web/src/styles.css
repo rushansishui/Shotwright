@@ -2395,6 +2395,42 @@ input[type="color"] {
   min-height: 64px;
   justify-content: center;
 }
+/* 创作入口按内容排布，避免被右侧项目列表拉高。 */
+.home-create-ideas {
+  align-self: start;
+}
+.new-video.home-create-ideas .flow-body > .field.grow,
+.new-video.home-create-ideas .flow-body > .field.materials {
+  flex: none;
+}
+.new-video.home-create-ideas .flow-body > .field.grow > textarea.input {
+  flex: none;
+  resize: vertical;
+}
+.new-video.home-create-ideas .flow-body > .field.materials .materials-drop {
+  flex: none;
+  min-height: 64px;
+  padding-block: 10px;
+}
+.home-create-ideas .product-brief > summary {
+  width: fit-content;
+  padding: 6px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+/* 高窗口把多出的空间分给想法输入框，操作条与项目栏底部对齐。 */
+@media (min-width: 1001px) and (min-height: 860px) {
+  .home-create-ideas {
+    align-self: stretch;
+  }
+  .new-video.home-create-ideas .flow-body > .field.grow {
+    flex: 1 0 auto;
+  }
+  .new-video.home-create-ideas .flow-body > .field.grow > textarea.input {
+    flex: 1 0 auto;
+  }
+}
 .home-projects {
   position: sticky;
   top: 16px;

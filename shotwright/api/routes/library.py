@@ -10,6 +10,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from shotwright.api.context import ApiContext
 from shotwright.core.store import ProjectNotFound
 from shotwright.services import library as library_service
+from shotwright.services import product_ads
 
 
 def register(api: APIRouter, ctx: ApiContext) -> None:
@@ -17,6 +18,41 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
     _id = ctx.id
     _mutate = ctx.mutate
     library = library_service.Library(ctx.settings.storage_dir)
+
+    @api.get("/library/skus/{sku}")
+    def list_sku_revisions(sku: str):
+        return {"revisions": product_ads.revisions(library, _id(sku))}
+
+    @api.post("/projects/{project_id}/library/skus", status_code=201)
+    def import_sku(project_id: str, body: product_ads.SkuImport):
+        with store.lock(_id(project_id)):
+            try:
+                return product_ads.import_sku(library, store, store.load(project_id), body)
+            except ProjectNotFound:
+                raise
+            except KeyError as exc:
+                raise HTTPException(404, "商品素材不存在") from exc
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
+    @api.post("/projects/{project_id}/product-master")
+    def create_product_master(project_id: str, body: product_ads.ProductMaster):
+        def change(project) -> None:
+            try:
+                product_ads.build_master(library, store, project, body)
+            except KeyError as exc:
+                raise HTTPException(404, "SKU 修订或品牌包不存在") from exc
+
+        return _mutate(project_id, change)
+
+    @api.put("/projects/{project_id}/product-background")
+    def set_product_background(project_id: str, body: product_ads.ProductBackground):
+        def change(project) -> None:
+            if project.product_ad is None:
+                raise ValueError("请先创建商品母版")
+            project.product_ad.background = product_ads.product_background(project, body.asset_id)
+
+        return _mutate(project_id, change)
 
     # ---- 品牌包 -------------------------------------------------------------
 

@@ -235,3 +235,7 @@ base_url = "https://ark.cn-beijing.volces.com/api/v3"
 api_key = ""
 base_url = "https://api.openai.com/v1"
 model = ""
+
+# 项目分页查询。off 直接读取文件，shadow 对照索引并返回文件结果，on 优先使用 SQLite。
+[database]
+mode = "on"

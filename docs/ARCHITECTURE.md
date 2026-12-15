@@ -436,3 +436,14 @@ Base URL 误填成完整的 `/chat/completions` 地址时会自动纠正。
 - 只接受发给本机地址（或 `allowed_hosts` 里配置的地址）的请求，写请求还校验 `Origin`，防止 DNS 重绑定和跨站请求。
 - 支持恢复的 Provider 将已知远端任务 ID 写入 `ShotVisual.pending`，恢复时查询原任务。
 - Host 和 Origin 校验无法验证调用方身份。跨信任边界提供服务时，需要在可信网络或带访问控制的网关后运行。
+
+
+## OPC 渐进式演进方案
+
+以下约定用于 [MVP](REQUIREMENTS.md)。沿用入口 → 服务 → pipeline → Provider/媒体与 core 的依赖检查，`scripts/check_layers.py` 为实际规则。Studio 是现有 React 工作台的电商向导，通过 FastAPI/CLI 共用服务。一般项目可继续使用原有编辑、归档和渲染入口。产品层新增能力集中于现有服务与库边界。
+
+- **Video Compiler / EP01**：保留 `Renderer`、现有 `Project/Shot` 与 FFmpeg。编译输入包括项目快照、素材哈希、画布、语言、阶段参数。变体沿用复制机制后测量实际缓存命中；确认 cache key 对素材与构图参数充分敏感后再扩大复用。成片元数据记录修订、耗时、重渲镜头数、编码及输出哈希。
+- **Product Consistency Engine / EP02–05**：扩展 `services/library.py` 保存 SKU、素材角色和授权修订；项目保存适度的可选快照，复用 `Asset`、`LookSubject` 与 BrandPack，便于旧项目载入和归档迁移。模板生成带角色的素材与镜头计划。独立商品层按目标画布 contain 或有边界地合成，AI 只生产场景，真实性规则在生成/批准边界生效。
+- **Video Intelligence Engine / EP08、EP12**：复用 precheck、inspect、remedy 与 spend，汇总确定性媒体检查、可选视觉评分与人工结论。审批标识关联镜头/成片指纹。变体导出稳定标识以关联未来回写的曝光、点击与花费；推荐排序在数据有足够样本后评估。
+- **批量执行 / EP06、EP09–11**：保留 `JobManager`、项目锁和本地持久化，扩展一个批次回执记录母版修订、规范化请求哈希和各项状态。先写受理记录再开始派生；失败保留已提交的项目和任务引用供核对。单进程锁原子更新预算和幂等记录，先预占再调用，供应商状态不明确时保留待核实余额。独立阶段区分受理、生成、审核、最终交付及失败/取消。已生成的输出和供应商任务以引用恢复。
+- **兼容与部署**：新增业务字段采用可选值并覆盖历史 JSON、复制和归档往返测试；不改变项目路径或公开 v2 响应的现有字段语义。单客户单实例进入试点，平台接入通过 REST 轮询和已有 n8n 样例扩展。模型继续通过 Provider 规格和工厂选择。部署沿用 Windows/Docker 入口。

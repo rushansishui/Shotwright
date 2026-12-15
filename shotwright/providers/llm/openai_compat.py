@@ -79,6 +79,7 @@ def _reason(exc: httpx.HTTPError) -> str:
 
 class OpenAICompatibleLLM:
     def __init__(self, settings: dict[str, str]):
+        self.usage_observer = None
         self.api_key = settings.get("api_key", "")
         base_url = settings.get("base_url", "https://api.openai.com/v1").strip().rstrip("/")
         # 常见误填：把完整的接口地址当成 Base URL。
@@ -142,20 +143,31 @@ class OpenAICompatibleLLM:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        response = self._post(payload, headers, json_mode)
-        if response.status_code >= 400:
-            raise ProviderError(f"大模型返回错误：HTTP {response.status_code}")
+        started = time.time()
+        state = "failed"
+        usage = None
         try:
-            data = response.json()
-            choice = data["choices"][0]
-            content = choice["message"]["content"] or ""
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            raise ProviderError("大模型返回的格式无法解析") from exc
-        if choice.get("finish_reason") == "length":
-            # 截断的内容一定不完整（JSON 少了右括号），报「无法解析」只会让人去猜。
-            # 把真正的原因和可以怎么改说清楚。
-            raise ProviderError(_TRUNCATED.format(budget=self.max_tokens or "服务商默认值"))
-        return content
+            response = self._post(payload, headers, json_mode)
+            if response.status_code >= 400:
+                raise ProviderError(f"大模型返回错误：HTTP {response.status_code}")
+            try:
+                data = response.json()
+                usage = data.get("usage") if isinstance(data, dict) else None
+                choice = data["choices"][0]
+                content = choice["message"]["content"] or ""
+            except (ValueError, KeyError, IndexError, TypeError) as exc:
+                raise ProviderError("大模型返回的格式无法解析") from exc
+            if choice.get("finish_reason") == "length":
+                # 截断的内容一定不完整（JSON 少了右括号），报「无法解析」只会让人去猜。
+                # 把真正的原因和可以怎么改说清楚。
+                raise ProviderError(_TRUNCATED.format(budget=self.max_tokens or "服务商默认值"))
+            state = "completed"
+            return content
+        finally:
+            if self.usage_observer:
+                self.usage_observer(
+                    payload["model"], started, state, usage if isinstance(usage, dict) else {}
+                )
 
     def _post(self, payload: dict, headers: dict, json_mode: bool) -> httpx.Response:
         """发请求，传输层被断开时退避重试；``max_tokens`` / ``response_format`` 被拒时降级再试一次。"""

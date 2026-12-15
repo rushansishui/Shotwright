@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -155,7 +156,10 @@ class Library:
         name = f"{digest[:16]}{suffix}"
         target = self.files / name
         if not target.is_file():
-            shutil.copyfile(path, target)
+            with tempfile.TemporaryDirectory(dir=self.files) as scratch:
+                staged = Path(scratch) / name
+                shutil.copyfile(path, staged)
+                staged.replace(target)
         return name
 
     def file_path(self, name: str | None) -> Path | None:

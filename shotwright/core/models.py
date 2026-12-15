@@ -838,8 +838,24 @@ class Pronunciation(_Model):
         return value
 
 
+class ProductSource(_Model):
+    asset_id: str
+    sha256: str
+
+
+class ProductAdSnapshot(_Model):
+    sku: str
+    sku_revision: str
+    rights: str
+    template: str
+    brand: dict
+    sources: dict[str, ProductSource]
+    background: str | None = None
+
+
 class Project(_Model):
     schema_version: int = SCHEMA_VERSION
+    product_ad: ProductAdSnapshot | None = None
     id: str = Field(default_factory=new_id)
     title: str = ""
     subject: str = ""
@@ -893,6 +909,28 @@ class Project(_Model):
     revision: int = 0
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
+
+    @model_validator(mode="after")
+    def validate_product_sources(self) -> Project:
+        if self.product_ad is None:
+            return self
+        if self.look.grade not in ("", "natural"):
+            raise ValueError("商品母版只支持自然色彩，请保留商品原色")
+        shots = {shot.id: shot for shot in self.shots}
+        for shot_id, source in self.product_ad.sources.items():
+            shot = shots.get(shot_id)
+            asset = self.assets.get(source.asset_id)
+            if (
+                shot is None
+                or asset is None
+                or asset.sha256 != source.sha256
+                or shot.visual.mode != "upload"
+                or shot.visual.selected != asset.id
+                or shot.visual.fit != "contain"
+                or shot.visual.sequence
+            ):
+                raise ValueError(f"商品镜头 {shot_id} 必须完整保留登记的商品素材")
+        return self
 
     @field_validator("subject")
     @classmethod

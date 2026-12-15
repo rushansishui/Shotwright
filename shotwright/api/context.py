@@ -17,6 +17,7 @@ from shotwright.api.jobs import JobManager
 from shotwright.config import Settings
 from shotwright.core.models import Project, validate_id
 from shotwright.core.store import ProjectNotFound, ProjectStore
+from shotwright.db.catalog import Catalog
 
 log = logging.getLogger("shotwright.api")
 
@@ -35,6 +36,7 @@ class ApiContext:
     settings: Settings
     store: ProjectStore
     jobs: JobManager
+    catalog: Catalog
     in_progress: dict[tuple[str, str], dict] = field(default_factory=dict)
     """正在进行的检索 / 生成：(项目 id, 镜头 id) → 进度信息。"""
     in_progress_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -65,6 +67,15 @@ class ApiContext:
         生成成功与失败都会调用：成功后它已经没用，失败后留着会让界面一直显示"生成中"，
         而且下次启动还会拿它去轮询一个已经结束的任务。
         """
+        if self.settings.database_mode == "on":
+            from shotwright.db.engine import reader
+
+            with reader(self.store.root) as db:
+                if db.execute(
+                    "SELECT 1 FROM provider_requests WHERE project_id=? AND shot_id=? AND state='accepted'",
+                    (project_id, shot_id),
+                ).fetchone():
+                    return
         try:
             with self.store.lock(project_id):
                 latest = self.store.load(project_id)

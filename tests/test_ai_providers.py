@@ -188,6 +188,31 @@ def test_seedream_b64_and_url(tmp_path, monkeypatch):
     assert out.suffix == ".jpg" and out.read_bytes() == png
 
 
+def test_seedream_closed_endpoint_does_not_retry_without_reference(tmp_path, monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "message": "The request targeted an endpoint that is currently closed or temporarily unavailable. Request id: test-id",
+                }
+            },
+        )
+
+    reference = make_image(tmp_path / "reference.png")
+    real = httpx.Client
+    monkeypatch.setattr(
+        "shotwright.providers.image_gen.openai_images.httpx.Client",
+        lambda **kw: real(transport=httpx.MockTransport(handler)),
+    )
+    with pytest.raises(ProviderError, match="端点不可用.*test-id"):
+        _images().generate("product", aspect="9:16", output=tmp_path / "out", references=[reference])
+    assert len(calls) == 1
+
+
 def test_seedream_5xx_is_unconfirmed(tmp_path, monkeypatch):
     real = httpx.Client
     monkeypatch.setattr(

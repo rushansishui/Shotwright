@@ -105,7 +105,12 @@ def create(kind: str, provider_id: str | None, settings: Settings) -> object:
             f"{entry.spec.name} 缺少配置：{', '.join(missing)}，请到「服务设置」里填写"
         )
     try:
-        return entry.factory(values)
+        instance = entry.factory(values)
+        if kind == "llm" and settings.database_mode == "on" and hasattr(instance, "usage_observer"):
+            from shotwright.db.requests import llm_observer
+
+            instance.usage_observer = llm_observer(settings.storage_dir.resolve(), chosen)
+        return instance
     except (ValueError, TypeError, KeyError) as exc:
         raise ProviderError(f"{entry.spec.name} 的配置有误：{exc}") from exc
 

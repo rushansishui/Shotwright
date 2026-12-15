@@ -227,3 +227,5 @@ Shotwright is written from scratch. Some of its design and implementation draw o
 
 [MIT](LICENSE). The bundled Noto Sans SC / KR / Thai fonts are licensed under the SIL Open Font License 1.1 (see [resources/fonts](resources/fonts)).
 
+
+The product-ad batch API and CLI reuse the approved visuals of a master project and accept localized copy for each market. See the [reproducible demo](examples/opc/README.md) and [API reference](docs/OPC.md).

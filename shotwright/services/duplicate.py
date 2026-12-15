@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from shotwright.core.ids import new_id
@@ -37,10 +38,17 @@ def copy_title(title: str, *, english: bool = False) -> str:
     return (base[: TITLE_LIMIT - len(suffix)] + suffix).strip()
 
 
-def duplicate_project(store: ProjectStore, project: Project, *, title: str | None = None) -> Project:
+def duplicate_project(
+    store: ProjectStore,
+    project: Project,
+    *,
+    title: str | None = None,
+    prepare: Callable[[Project], None] | None = None,
+    copy_id: str | None = None,
+) -> Project:
     """复制项目，返回新项目。"""
     copy = project.model_copy(deep=True)
-    copy.id = new_id()
+    copy.id = copy_id or new_id()
     # 标题里有中文时用「（副本）」，否则按项目语言选后缀。
     chinese = project.language.lower().startswith("zh") or bool(re.search(r"[一-鿿]", project.title))
     copy.title = (title or "").strip()[:TITLE_LIMIT] or copy_title(project.title, english=not chinese)
@@ -51,20 +59,31 @@ def duplicate_project(store: ProjectStore, project: Project, *, title: str | Non
     for shot in copy.shots:
         shot.visual.pending = None
         shot.status, shot.error = "draft", None
-    store.create(copy)
+    if prepare is not None:
+        prepare(copy)
 
-    copied = 0
+    directory = store.project_dir(copy.id)
+    directory.mkdir()
+    try:
+        _copy_project_files(store, project, copy)
+        store.create(copy)
+    except (OSError, ValueError):
+        shutil.rmtree(directory)
+        raise
+    log.info("项目 %s 复制为新项目 %s", project.id, copy.id)
+    return copy
+
+
+def _copy_project_files(store: ProjectStore, project: Project, copy: Project) -> None:
     for asset in copy.assets.values():
         source = store.asset_path(project, asset.id)
         target = store.asset_path(copy, asset.id)
         if source.is_file() and not target.exists():
             _link_or_copy(source, target)
-            copied += 1
     cache = store.project_dir(project.id) / "cache"
     if cache.is_dir():
         target_cache = store.project_dir(copy.id) / "cache"
         for source in cache.rglob("*"):
-            if source.is_file() and not source.name.startswith(".tmp"):
-                _link_or_copy(source, target_cache / source.relative_to(cache))
-    log.info("项目 %s 复制为新项目 %s（%d 个素材）", project.id, copy.id, copied)
-    return copy
+            relative = source.relative_to(cache)
+            if relative.parts[0] != "batch" and source.is_file() and not source.name.startswith(".tmp"):
+                _link_or_copy(source, target_cache / relative)

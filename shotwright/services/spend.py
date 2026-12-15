@@ -260,6 +260,7 @@ def write_receipt(store: ProjectStore, project: Project, render_id: str | None =
             "receipt": format_receipt(project, metrics),
         },
     )
+    store.invalidate_summary(project.id)
     return path
 
 

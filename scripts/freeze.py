@@ -91,6 +91,10 @@ def build_args() -> list[str]:
         f"{ROOT / 'resources'}{sep}resources",
         "--add-data",
         f"{ROOT / 'config.example.toml'}{sep}.",
+        "--add-data",
+        f"{ROOT / 'shotwright' / 'db' / 'migrations'}{sep}shotwright/db/migrations",
+        "--hidden-import",
+        "sqlalchemy.dialects.sqlite.pysqlite",
         "--collect-submodules",
         "shotwright",
     ]

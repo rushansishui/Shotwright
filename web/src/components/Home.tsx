@@ -4,7 +4,7 @@ import { ProjectList } from "./ProjectList";
 import { BRIEF_TEMPLATES, VIDEO_TYPES, checkBrief, hasIssues, MAX_SUBJECT_BYTES, utf8Bytes } from "../briefs";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../messages";
-import type { Aspect, LanguageInfo, ProjectSummary, Providers, VideoType } from "../types";
+import type { Aspect, LanguageInfo, Providers, VideoType } from "../types";
 import { Icon, Segmented } from "./Controls";
 import { MaterialsPicker, type PendingMaterial } from "./MaterialsPicker";
 import { SetupCard } from "./SetupCard";
@@ -41,7 +41,6 @@ export function Home() {
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   /** null 表示还在加载，避免先闪一下「还没有项目」。 */
-  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [providers, setProviders] = useState<Providers | null>(null);
   const [languages, setLanguages] = useState<LanguageInfo[]>([]);
   const { t, lang } = useI18n();
@@ -61,7 +60,6 @@ export function Home() {
   latestInput.current = { idea, subject };
 
   useEffect(() => {
-    api.listProjects().then(setProjects).catch(() => setProjects([]));
     api.providers().then(setProviders).catch(() => setProviders(null));
     api.languages().then(setLanguages).catch(() => setLanguages([]));
   }, []);
@@ -344,7 +342,7 @@ export function Home() {
 
   return (
     <main className="page home-layout">
-      <section className="card new-video home-create">
+      <section className={`card new-video home-create${step === 1 ? " home-create-ideas" : ""}`}>
         <div className="card-head new-video-head">
           <h1>{t("home.newVideo")}</h1>
         </div>
@@ -389,6 +387,17 @@ export function Home() {
 
         {step === 1 && (
           <div className="flow-body">
+            <ProductBrief disabled={working} onApply={(brief) => {
+              if ((subject.trim() || idea.trim()) && !window.confirm(t("home.productBriefReplace"))) return false;
+              setBriefSettings(JSON.stringify(["product_ad", aspect, duration, language]));
+              setSubject(brief);
+              setIdea(brief);
+              setVideoType("product_ad");
+              setCustomized(true);
+              setWarned(null);
+              setStep(2);
+              return true;
+            }} />
             <div className="field grow">
               <div className="field-row">
                 <label htmlFor="idea">{t("flow.idea")}</label>
@@ -404,17 +413,6 @@ export function Home() {
                 onChange={(e) => setIdea(e.target.value)}
               />
             </div>
-            <ProductBrief disabled={working} onApply={(brief) => {
-              if ((subject.trim() || idea.trim()) && !window.confirm(t("home.productBriefReplace"))) return false;
-              setBriefSettings(JSON.stringify(["product_ad", aspect, duration, language]));
-              setSubject(brief);
-              setIdea(brief);
-              setVideoType("product_ad");
-              setCustomized(true);
-              setWarned(null);
-              setStep(2);
-              return true;
-            }} />
             <MaterialsPicker items={materials} onChange={setMaterials} videoType={videoType} disabled={working} />
             {error && <p className="hint error">{error}</p>}
             <div className="flow-actions">
@@ -618,10 +616,8 @@ export function Home() {
       <ProjectList
         className="home-projects"
         compact
-        projects={(projects ?? []).filter((p) => p.origin !== "cut")}
-        loading={projects === null}
+        origin="create"
         onError={setError}
-        onChanged={() => api.listProjects().then(setProjects).catch(() => setProjects([]))}
         onSample={async () => {
           const project = await api.createSample(language);
           window.location.hash = `#/p/${project.id}`;

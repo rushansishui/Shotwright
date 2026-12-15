@@ -7,32 +7,38 @@ from __future__ import annotations
 
 import logging
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from filelock import Timeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from shotwright import __version__
 from shotwright.api import errors
 from shotwright.api.context import ApiContext
+from shotwright.api.durable_jobs import DurableJobs
 from shotwright.api.jobs import JobManager
 from shotwright.api.routes import (
     assets,
     generation,
     library,
+    management,
     projects,
     renders,
     shots,
     system,
     transcripts,
+    workspace,
 )
 from shotwright.api.routes import settings as app_settings
 from shotwright.config import ROOT_DIR, Settings, load_settings
 from shotwright.core import limits
-from shotwright.core.store import ProjectNotFound, ProjectStore
+from shotwright.core.store import ProjectNotFound, ProjectStore, RevisionConflict
+from shotwright.db import requests as request_journal
+from shotwright.db.catalog import Catalog
 from shotwright.logs import setup_logging
 from shotwright.media import ffmpeg
 from shotwright.providers.base import ChargeConfirmationRequired, ProviderError, RemoteTaskFailed
@@ -94,19 +100,39 @@ def create_app(settings: Settings | None = None, *, job_manager: JobManager | No
     log.info("Shotwright %s 启动，日志写入 %s", __version__, log_path)
     ffmpeg.configure(settings.ffmpeg, settings.ffprobe)
     store = ProjectStore(settings.storage_dir)
-    visuals.organize_all(store)
+    catalog = Catalog(store, settings.database_mode)
+    if settings.database_mode != "on":
+        visuals.organize_all(store)
     # 一键生成的进度写在项目目录里，重启后能看出上次跑到哪。
     batch_service.configure(store)
     # 同时在跑的收费生成和本地识别各有上限，几个项目一起跑时不会一起猛打接口。
     limits.configure(ai=settings.ai_concurrency, asr=settings.asr_concurrency)
-    jobs = job_manager or JobManager(store, settings)
+    degraded = False
+    try:
+        jobs = job_manager or (DurableJobs if settings.database_mode == "on" else JobManager)(store, settings)
+    except Exception:  # noqa: BLE001 - allow file-based browsing without starting another queue
+        if settings.database_mode != "on":
+            raise
+        log.exception("任务库初始化失败，仅允许浏览项目，请修复数据库后重启")
+        degraded = True
+        catalog.mode = "off"
+        jobs = None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # 启动后把上次没取回结果的收费任务捞回来，避免用户以为白花了钱。
+        if degraded:
+            yield
+            return
         threading.Thread(target=_resume_all, name="shotwright-resume", daemon=True).start()
-        yield
-        jobs.shutdown()
+        catalog.start()
+        if isinstance(jobs, DurableJobs):
+            jobs.start()
+        try:
+            yield
+        finally:
+            jobs.shutdown()
+            catalog.close()
 
     def _resume_all() -> None:
         """扫描所有项目里带 pending 的镜头，逐个继续轮询。
@@ -114,7 +140,17 @@ def create_app(settings: Settings | None = None, *, job_manager: JobManager | No
         恢复成功的素材要一并写回项目，否则登记到内存里的结果会随进程丢失。
         只有远端明确失败时才清掉 pending，暂时取不到结果时保留任务以便继续恢复。
         """
+        if settings.database_mode == "on":
+            request_journal.restore_pending(store)
         for project in store.list():
+            if settings.database_mode == "on" and any(not a.folder for a in project.assets.values()):
+                try:
+                    with store.lock(project.id):
+                        project = store.load(project.id)
+                        store.organize_assets(project, visuals.asset_folder)
+                except (ProjectNotFound, ValueError, OSError):
+                    log.warning("跳过已变更或不可用的项目 %s", project.id)
+                    continue
             pending_shots = [s for s in project.shots if s.visual.pending is not None]
             if not pending_shots:
                 continue
@@ -122,64 +158,85 @@ def create_app(settings: Settings | None = None, *, job_manager: JobManager | No
                 pending = shot.visual.pending
                 if pending is None:
                     continue
-                task_id = pending.task_id
-                recovered: list[str] = []
+                guard = (
+                    request_journal.request_lock(store, project.id, shot.id)
+                    if settings.database_mode == "on"
+                    else nullcontext()
+                )
                 try:
-                    recovered = visuals.resume_pending(store, settings, project, shot)
-                except RemoteTaskFailed as exc:
-                    log.warning("收费任务 %s 已在远端失败：%s", task_id, exc)
-                except ProviderError as exc:
-                    log.warning(
-                        "项目 %s 镜头 %s 的收费任务 %s 恢复失败：%s",
-                        project.id,
-                        shot.id,
-                        task_id,
-                        exc,
-                    )
-                    continue
-                except Exception as exc:  # noqa: BLE001 - 后台线程不能因单个镜头崩掉
-                    log.exception("恢复收费任务时出错：%s", exc)
-                    continue
-                try:
-                    with store.lock(project.id):
-                        latest = store.load(project.id)
+                    with guard:
+                        if store.load(project.id).shot(shot.id).visual.pending != pending:
+                            continue
+                        task_id = pending.task_id
+                        recovered: list[str] = []
                         try:
-                            target = latest.shot(shot.id)
-                        except KeyError:
-                            continue
-                        if target.visual.pending != pending:
-                            continue
-                        for asset_id in recovered:
-                            if asset_id in project.assets:
-                                latest.assets.setdefault(asset_id, project.assets[asset_id])
-                        if recovered:
-                            merged = [*target.visual.candidates]
-                            for asset_id in recovered:
-                                if asset_id not in merged:
-                                    merged.append(asset_id)
-                            target.visual.candidates = merged[-visuals.MAX_CANDIDATES :]
-                            target.visual.selected = recovered[0]
-                            known = {item.asset_id for item in target.visual.takes}
-                            target.visual.takes = [
-                                item
-                                for item in target.visual.takes
-                                if item.asset_id in target.visual.candidates
-                            ] + [
-                                item
-                                for item in shot.visual.takes
-                                if item.asset_id in recovered and item.asset_id not in known
-                            ]
-                            latest.cost_credits = round(
-                                latest.cost_credits
-                                + sum(item.cost for item in shot.visual.takes if item.asset_id in recovered),
-                                4,
+                            recovered = visuals.resume_pending(store, settings, project, shot)
+                        except RemoteTaskFailed as exc:
+                            log.warning("收费任务 %s 已在远端失败：%s", task_id, exc)
+                        except ProviderError as exc:
+                            log.warning(
+                                "项目 %s 镜头 %s 的收费任务 %s 恢复失败：%s",
+                                project.id,
+                                shot.id,
+                                task_id,
+                                exc,
                             )
-                        target.visual.pending = None
-                        store.save(latest)
-                except OSError as exc:
-                    log.warning("保存恢复结果失败：%s", exc)
+                            continue
+                        except Exception as exc:  # noqa: BLE001 - 后台线程不能因单个镜头崩掉
+                            log.exception("恢复收费任务时出错：%s", exc)
+                            continue
+                        try:
+                            with store.lock(project.id):
+                                latest = store.load(project.id)
+                                try:
+                                    target = latest.shot(shot.id)
+                                except KeyError:
+                                    continue
+                                if target.visual.pending != pending:
+                                    continue
+                                for asset_id in recovered:
+                                    if asset_id in project.assets:
+                                        latest.assets.setdefault(asset_id, project.assets[asset_id])
+                                if recovered:
+                                    merged = [*target.visual.candidates]
+                                    for asset_id in recovered:
+                                        if asset_id not in merged:
+                                            merged.append(asset_id)
+                                    target.visual.candidates = merged[-visuals.MAX_CANDIDATES :]
+                                    target.visual.selected = recovered[0]
+                                    known = {item.asset_id for item in target.visual.takes}
+                                    target.visual.takes = [
+                                        item
+                                        for item in target.visual.takes
+                                        if item.asset_id in target.visual.candidates
+                                    ] + [
+                                        item
+                                        for item in shot.visual.takes
+                                        if item.asset_id in recovered and item.asset_id not in known
+                                    ]
+                                    latest.cost_credits = round(
+                                        latest.cost_credits
+                                        + sum(
+                                            item.cost
+                                            for item in shot.visual.takes
+                                            if item.asset_id in recovered
+                                        ),
+                                        4,
+                                    )
+                                target.visual.pending = None
+                                store.save(latest)
+                                if settings.database_mode == "on":
+                                    request_journal.recovered(
+                                        store, project.id, shot.id, task_id, bool(recovered)
+                                    )
+                        except OSError as exc:
+                            log.warning("保存恢复结果失败：%s", exc)
+
+                except (Timeout, KeyError):
+                    continue
 
     app = FastAPI(title="Shotwright", version=__version__, lifespan=lifespan)
+    app.state.catalog = catalog
     app.state.settings, app.state.store, app.state.jobs = settings, store, jobs
     app.add_middleware(
         CORSMiddleware,
@@ -203,7 +260,23 @@ def create_app(settings: Settings | None = None, *, job_manager: JobManager | No
             return JSONResponse(
                 status_code=403, content={"detail": errors.translate("不允许的访问来源", request)}
             )
+        if (
+            degraded
+            and request.url.path.startswith("/api/v2/")
+            and (
+                request.method not in ("GET", "HEAD", "OPTIONS")
+                or request.url.path.startswith(("/api/v2/workspace/", "/api/v2/renders/"))
+                or request.url.path.endswith("/renders")
+            )
+        ):
+            return JSONResponse(
+                status_code=503, content={"detail": "数据库不可用，已暂停任务和编辑，请修复后重启"}
+            )
         return await call_next(request)
+
+    @app.exception_handler(RevisionConflict)
+    async def _stale(request: Request, exc: RevisionConflict):
+        return JSONResponse(status_code=409, content={"detail": "项目已被其他操作修改，请刷新后重试"})
 
     @app.exception_handler(ProjectNotFound)
     async def _not_found(request: Request, exc: ProjectNotFound):
@@ -230,7 +303,7 @@ def create_app(settings: Settings | None = None, *, job_manager: JobManager | No
         return JSONResponse(status_code=exc.status_code, content={"detail": detail})
 
     api = APIRouter(prefix="/api/v2")
-    ctx = ApiContext(settings=settings, store=store, jobs=jobs)
+    ctx = ApiContext(settings=settings, store=store, jobs=jobs, catalog=catalog)
     for module in (
         system,
         app_settings,
@@ -240,7 +313,9 @@ def create_app(settings: Settings | None = None, *, job_manager: JobManager | No
         generation,
         assets,
         library,
+        management,
         renders,
+        workspace,
     ):
         module.register(api, ctx)
 

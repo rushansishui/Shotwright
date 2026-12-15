@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../messages";
@@ -6,12 +6,10 @@ import type { ProjectSummary } from "../types";
 import { Icon } from "./Controls";
 
 interface ProjectListProps {
-  projects: ProjectSummary[];
+  origin: "create" | "cut";
   className?: string;
   /** 紧凑列表：一行一个项目（小封面 + 标题 + 状态），用在首页侧栏。 */
   compact?: boolean;
-  loading?: boolean;
-  onChanged: () => void;
   onError: (message: string) => void;
   /** 列表标题；默认「最近的项目」。 */
   title?: string;
@@ -20,9 +18,6 @@ interface ProjectListProps {
   /** 提供时显示「打开示例项目」：标题栏一个小按钮，列表为空时再放一个醒目的。 */
   onSample?: () => Promise<void>;
 }
-
-const PAGE = 12;
-const COMPACT_PAGE = 30;
 
 function duration(seconds: number | null | undefined): string {
   if (!seconds && seconds !== 0) return "";
@@ -57,12 +52,10 @@ function projectHref(p: ProjectSummary): string {
 }
 
 export function ProjectList({
-  projects,
-  onChanged,
+  origin,
   onError,
   className = "",
   compact = false,
-  loading = false,
   title,
   empty,
   onSample,
@@ -70,16 +63,45 @@ export function ProjectList({
   const { t } = useI18n();
   const when = useRelativeTime();
   const [query, setQuery] = useState("");
-  const [showAll, setShowAll] = useState(false);
+  const [shown, setShown] = useState<ProjectSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [generation, setGeneration] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [broken, setBroken] = useState<Set<string>>(new Set());
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? projects.filter((p) => p.title.toLowerCase().includes(q)) : projects;
-  }, [projects, query]);
-  const page = compact ? COMPACT_PAGE : PAGE;
-  const shown = showAll || query.trim() ? filtered : filtered.slice(0, page);
+  function onChanged() {
+    setCursor(null);
+    setGeneration((n) => n + 1);
+  }
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setFailure("");
+    const timer = window.setTimeout(() => {
+      api.projectPage(origin, query.trim(), cursor).then((page) => {
+        if (!active) return;
+        setTotal(page.total);
+        setNext(page.next_cursor);
+        setShown((previous) => {
+          const items = cursor ? [...previous, ...page.items] : page.items;
+          return [...new Map(items.map((item) => [item.id, item])).values()];
+        });
+      }).catch((error: Error) => {
+        if (active) setFailure(error.message);
+      }).finally(() => {
+        if (active) setLoading(false);
+      });
+    }, query.trim() && !cursor ? 200 : 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [origin, query, cursor, generation]);
 
   async function duplicate(p: ProjectSummary) {
     setBusy(p.id);
@@ -136,9 +158,9 @@ export function ProjectList({
       <div className="projects-head">
         <h2>
           {title ?? t("home.recent")}
-          {projects.length > 0 && <span className="projects-count">{projects.length}</span>}
+          {total > 0 && <span className="projects-count">{total}</span>}
         </h2>
-        {projects.length > (compact ? 6 : 4) && (
+        {(query || total > (compact ? 6 : 4)) && (
           <label className="projects-search">
             <Icon name="search" />
             <input
@@ -146,11 +168,12 @@ export function ProjectList({
               value={query}
               placeholder={t("projects.search")}
               aria-label={t("projects.search")}
-              onChange={(e) => setQuery(e.target.value)}
+              maxLength={512}
+              onChange={(e) => { setQuery(e.target.value); setCursor(null); }}
             />
           </label>
         )}
-        {onSample && projects.length > 0 && (
+        {onSample && total > 0 && (
           <button
             type="button"
             className="btn small ghost project-sample"
@@ -178,9 +201,9 @@ export function ProjectList({
         </label>
       </div>
 
-      {loading ? (
+      {failure && !cursor ? null : loading && !cursor ? (
         <p className="muted">{t("projects.loading")}</p>
-      ) : projects.length === 0 ? (
+      ) : total === 0 ? (
         <div className="projects-empty">
           <p className="muted">{empty ?? t("home.empty")}</p>
           {onSample && (
@@ -193,7 +216,7 @@ export function ProjectList({
             </div>
           )}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : shown.length === 0 ? (
         <p className="muted">{t("projects.noMatch")}</p>
       ) : (
         <ul className="project-grid">
@@ -284,11 +307,18 @@ export function ProjectList({
           })}
         </ul>
       )}
-      {!showAll && !query.trim() && filtered.length > page && (
-        <button type="button" className="btn projects-more" onClick={() => setShowAll(true)}>
-          {t("projects.showAll", { n: filtered.length })}
+      {failure ? (
+        <div role="alert">
+          <p>{failure}</p>
+          <button type="button" className="btn projects-more" onClick={() => setGeneration((n) => n + 1)}>
+            {t("projects.retry")}
+          </button>
+        </div>
+      ) : next && (!loading || cursor) ? (
+        <button type="button" className="btn projects-more" disabled={loading} onClick={() => setCursor(next)}>
+          {t(loading ? "projects.loading" : "projects.more")}
         </button>
-      )}
+      ) : null}
     </section>
   );
 }

@@ -11,7 +11,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 from typing import Literal
 
@@ -50,11 +50,13 @@ class Job:
     sample: bool = False
     """整片样片：先用免费方式把整片跑一遍，确认节奏和文案后再正式出片。"""
 
+    offline: bool = False
     request_key_hash: str | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict:
         data = asdict(self)
         del data["request_key_hash"]
+        del data["offline"]
         return data
 
 
@@ -187,6 +189,13 @@ class JobManager:
             if job is None or cancel is None or cancel.is_set():
                 return
             job.state, job.message = "running", "开始渲染"
+        self._execute(job, cancel)
+        with self._lock:
+            if job.id in self._jobs:
+                self._record(job)
+            self._prune()
+
+    def _execute(self, job: Job, cancel: threading.Event) -> None:
         log.info(
             "渲染任务 %s 开始：项目 %s，允许收费生成 %s",
             job.id,
@@ -200,7 +209,7 @@ class JobManager:
         try:
             result = Renderer(
                 self.store,
-                self.settings,
+                replace(self.settings, auto_fetch_visuals=False) if job.offline else self.settings,
                 progress=progress,
                 cancel=cancel,
                 allow_paid=job.allow_paid,
@@ -232,10 +241,6 @@ class JobManager:
                 log.warning("渲染任务 %s：%s", job.id, warning)
         finally:
             job.finished_at = time.time()
-            with self._lock:
-                if job.id in self._jobs:
-                    self._record(job)
-                self._prune()
 
     def shutdown(self) -> None:
         with self._lock:

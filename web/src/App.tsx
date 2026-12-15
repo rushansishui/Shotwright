@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
+import { request } from "./api";
 import { Cut } from "./components/Cut";
 import { Editor } from "./components/Editor";
 import { Home } from "./components/Home";
+import { Workspace } from "./components/Workspace";
 import { Settings } from "./components/Settings";
 import { useI18n } from "./i18n";
 
 type Route =
+  | { page: "workspace" }
   | { page: "home" }
   | { page: "settings" }
   | { page: "project"; id: string }
@@ -15,6 +18,7 @@ function parseHash(): Route {
   const hash = window.location.hash.replace(/^#\/?/, "");
   const match = hash.match(/^p\/([A-Za-z0-9_-]{1,64})$/);
   if (match) return { page: "project", id: match[1] };
+  if (hash === "workspace") return { page: "workspace" };
   if (hash === "settings") return { page: "settings" };
   const cut = hash.match(/^cut(?:\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64}))?$/);
   if (cut) return { page: "cut", projectId: cut[1], assetId: cut[2] };
@@ -23,6 +27,13 @@ function parseHash(): Route {
 
 export function App() {
   const [route, setRoute] = useState<Route>(parseHash);
+  const activeId = route.page === "project" ? route.id : route.page === "cut" ? route.projectId : undefined;
+  useEffect(() => {
+    if (activeId) {
+      void request("/workspace/projects/" + activeId + "/opened", {method: "POST"})
+        .catch(() => { /* Opening the editor should not depend on recent history. */ });
+    }
+  }, [activeId]);
   /** 正在编辑的项目来自创作还是剪辑，决定顶部导航高亮哪一个。 */
   const [projectOrigin, setProjectOrigin] = useState<"create" | "cut">("create");
   const inCut = route.page === "cut" || (route.page === "project" && projectOrigin === "cut");
@@ -50,6 +61,9 @@ export function App() {
             <a href="#/cut" className={inCut ? "active" : ""}>
               {t("nav.cut")}
             </a>
+            <a href="#/workspace" className={route.page === "workspace" ? "active" : ""}>
+              {lang === "zh" ? "工作区" : "Workspace"}
+            </a>
             <a href="#/settings" className={route.page === "settings" ? "active" : ""}>
               {t("nav.status")}
             </a>
@@ -65,6 +79,7 @@ export function App() {
           </button>
         </div>
       </header>
+      {route.page === "workspace" && <Workspace />}
       {route.page === "home" && <Home />}
       {route.page === "settings" && <Settings />}
       {route.page === "cut" && <Cut projectId={route.projectId} assetId={route.assetId} />}

@@ -59,11 +59,23 @@ export const BRIEF_TEMPLATES: Record<"zh" | "en", Record<VideoType, BriefTemplat
   },
 };
 
-/** 模板里还没填的占位：中文【…】或英文 [...] 开头的字段说明。 */
+const bracketedFields = (text: string) => text.match(/【[^【】\r\n]*】|\[[^\[\]\r\n]*\]/g) ?? [];
+const templateSlots = new Set(
+  Object.values(BRIEF_TEMPLATES).flatMap((templates) =>
+    Object.values(templates).flatMap(({ template }) => bracketedFields(template)),
+  ),
+);
+
+/** 仅统计系统模板的原始占位符、空括号及明确标记的待补充字段。 */
 export function unfilledSlots(text: string): number {
-  const zh = text.match(/【[^】]*】/g)?.length ?? 0;
-  const en = text.match(/\[[^\]\n]{1,60}\]/g)?.length ?? 0;
-  return zh + en;
+  return bracketedFields(text).filter((field) => {
+    const content = field.slice(1, -1).trim();
+    return (
+      !content ||
+      /^(?:待补充|to fill|tbd)(?:\s*[:：]|$)/i.test(content) ||
+      templateSlots.has(field[0] + content + field[field.length - 1])
+    );
+  }).length;
 }
 
 const APPEARANCE_WORDS =

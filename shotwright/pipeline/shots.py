@@ -8,10 +8,12 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from PIL import Image, ImageOps
+
 from shotwright.core.fingerprint import fingerprint
 from shotwright.core.ids import new_id
 from shotwright.core.models import MIN_SLOW_SPEED, Project, Shot, ShotVisual
-from shotwright.core.store import ProjectStore
+from shotwright.core.store import ProjectStore, sha256_file
 from shotwright.media.ffmpeg import LOCAL_PROTOCOLS, MediaCancelled, probe, run_ffmpeg
 
 from .render_types import AUDIO_ARGS, KEN_BURNS, RenderCancelled, StageRecord
@@ -252,6 +254,20 @@ def _segment_visual(visual: ShotVisual, asset_id: str, primary: bool) -> ShotVis
     )
 
 
+def _composite_product(
+    source: Path, background: Path | None, output: Path, size: tuple[int, int], color: str
+) -> None:
+    with Image.open(source) as original:
+        product = ImageOps.exif_transpose(original).convert("RGBA")
+    canvas = Image.new("RGBA", size, color if product.getextrema()[3][0] < 255 else "#000000")
+    if background is not None and product.getextrema()[3][0] < 255:
+        with Image.open(background) as scene:
+            canvas.alpha_composite(ImageOps.fit(ImageOps.exif_transpose(scene).convert("RGBA"), size))
+    product = ImageOps.contain(product, size)
+    canvas.alpha_composite(product, ((size[0] - product.width) // 2, (size[1] - product.height) // 2))
+    canvas.convert("RGB").save(output)
+
+
 def render_shot(
     store: ProjectStore,
     project: Project,
@@ -297,6 +313,17 @@ def render_shot(
             source_duration = source_duration or info.duration or duration
             has_audio = info.has_audio
         clip = plan_clip(visual, source_duration, duration, has_audio)
+    protected = project.product_ad is not None and shot.id in project.product_ad.sources
+    background_path = None
+    background_hash = None
+    if protected and project.product_ad.background:
+        background = project.assets.get(project.product_ad.background)
+        if background is not None and background.kind == "image":
+            candidate = store.asset_path(project, background.id)
+            if candidate.is_file() and sha256_file(candidate) == background.sha256:
+                background_path = candidate
+                background_hash = background.sha256
+    product_layer = ("product-alpha-v1", background_hash, visual.color) if protected else None
     visual_key = asset.sha256 if asset else f"color:{visual.color}"
     fit_key = (visual.fit, round(visual.focus_x, 3), round(visual.focus_y, 3))
     fp = fingerprint(
@@ -305,7 +332,7 @@ def render_shot(
         duration,
         visual_key,
         fit_key,
-        KEN_BURNS if asset is not None and asset.kind == "image" else None,
+        (product_layer if protected else KEN_BURNS) if asset is not None and asset.kind == "image" else None,
         clip.key() if clip else None,
         round(visual.source_volume, 3) if clip and clip.audio else None,
         CLIP_VERSION if clip else None,
@@ -330,6 +357,10 @@ def render_shot(
                     color_background_graph(visual.color, width, height, fps, duration + 1.0),
                 ]
             elif asset.kind == "image":
+                if protected and source is not None:
+                    scratch = temp.with_suffix(".png")
+                    _composite_product(source, background_path, scratch, (width, height), visual.color)
+                    source = scratch
                 video_input = ["-protocol_whitelist", LOCAL_PROTOCOLS, "-i", str(source)]
             else:
                 assert clip is not None and source is not None
@@ -370,8 +401,19 @@ def render_shot(
             parts: list[str] = []
             if asset is not None and asset.kind == "image":
                 parts.append(
-                    ken_burns_graph(
-                        "0:v", "v", width, height, fps, duration, visual.fit, visual.focus_x, visual.focus_y
+                    fit_graph("0:v", "product", width, height, "contain")
+                    + f";[product]fps={fps},tpad=stop_mode=clone:stop_duration={duration}[v]"
+                    if protected
+                    else ken_burns_graph(
+                        "0:v",
+                        "v",
+                        width,
+                        height,
+                        fps,
+                        duration,
+                        visual.fit,
+                        visual.focus_x,
+                        visual.focus_y,
                     )
                 )
             else:
