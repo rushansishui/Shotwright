@@ -348,8 +348,13 @@ def test_diagnostics_private(client, settings, tmp_path):
     settings.ffmpeg = str(tmp_path / "private-key-missing")
     report = client.get("/api/v2/diagnostics").json()
     assert set(report) == {
-        "version", "checked_at", "ffmpeg_found", "ffprobe_found",
-        "free_mib", "database_mode", "database_readable",
+        "version",
+        "checked_at",
+        "ffmpeg_found",
+        "ffprobe_found",
+        "free_mib",
+        "database_mode",
+        "database_readable",
     }
     assert report["ffmpeg_found"] is False
     assert report["database_readable"] is None
