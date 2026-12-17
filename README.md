@@ -163,28 +163,47 @@ AI 写文案、AI 视频 / 图片和配音都在云端完成，本机只负责�
 
 手动安装需要 Python 3.11+、[FFmpeg](https://ffmpeg.org/download.html)（需带 libass，常见发行版都带）和 Node.js 20+（仅构建网页界面时需要）。
 
-```bash
-# 1. 安装后端
+在仓库根目录按系统选择一组命令。已有的 `config.toml` 会保留。不需要本地语音识别时，可以去掉 `,asr`。
+
+**Windows PowerShell**
+
+```powershell
 python -m venv .venv
-.venv\Scripts\activate          # macOS / Linux：source .venv/bin/activate
-pip install -e ".[dev,asr]"   # asr：剪辑页的本地语音识别（faster-whisper），不用剪辑可以去掉
-
-# 2. 配置（可选）：复制模板后填写 Pixabay、大模型的 API Key
-copy config.example.toml config.toml   # macOS / Linux：cp
-
-# 3. 构建网页界面
-cd web && npm install && npm run build && cd ..
-
-# 4. 启动
-shotwright serve
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,asr]"
+if (-not (Test-Path config.toml)) { Copy-Item config.example.toml config.toml }
+npm --prefix web ci
+npm --prefix web run build
+.\.venv\Scripts\python.exe -m shotwright serve
 ```
 
-打开 <http://127.0.0.1:8000> 即可使用（加 `--open` 会自动打开浏览器）。8000 端口被其他程序占用或被系统保留时（Windows 上常见的 WinError 10013），会自动改用后面一个可用的端口，并在窗口里打印实际地址。Windows 上可以直接双击 `start.bat` 启动（自动打开浏览器）、双击 `restart.bat` 重启（会先关闭旧服务）。开发前端时可以另开终端运行 `cd web && npm run dev`，访问 <http://localhost:5173>。
+**macOS / Linux**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev,asr]"
+if [ ! -e config.toml ]; then cp config.example.toml config.toml; fi
+npm --prefix web ci
+npm --prefix web run build
+.venv/bin/python -m shotwright serve
+```
+
+打开 <http://127.0.0.1:8000> 即可使用（加 `--open` 会自动打开浏览器）。8000 端口被其他程序占用或被系统保留时（Windows 上常见的 WinError 10013），会自动改用后面一个可用的端口，并在窗口里打印实际地址。Windows 上可以直接双击 `start.bat` 启动（自动打开浏览器）、双击 `restart.bat` 重启（会先关闭旧服务）。开发前端时可以另开终端运行 `npm --prefix web run dev`，访问 <http://localhost:5173>。
 
 ### Docker
 
+**Windows PowerShell**
+
+```powershell
+New-Item -ItemType Directory -Force -Path docker-data | Out-Null
+if (-not (Test-Path docker-data/config.toml)) { Copy-Item config.example.toml docker-data/config.toml }
+docker compose up -d --build
+```
+
+**macOS / Linux**
+
 ```bash
-mkdir docker-data && cp config.example.toml docker-data/config.toml   # 按需填写 Key
+mkdir -p docker-data
+if [ ! -e docker-data/config.toml ]; then cp config.example.toml docker-data/config.toml; fi
 docker compose up -d --build
 ```
 

@@ -18,6 +18,58 @@ type Tab = "manage" | "jobs" | "assets" | "costs";
 const money = (n:number,currency:string) => currency+" "+(n/1e6).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:6});
 const date = (n:number) => new Date(n*1000).toLocaleString();
 
+type Diagnostics = {
+  version: string;
+  checked_at: string;
+  ffmpeg_found: boolean;
+  ffprobe_found: boolean;
+  free_mib: number | null;
+  database_mode: string;
+  database_readable: boolean | null;
+};
+
+function SystemDiagnostics() {
+  const {lang} = useI18n();
+  const t = (zh:string, en:string) => lang === "zh" ? zh : en;
+  const [report, setReport] = useState<Diagnostics>();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function check() {
+    setPending(true);
+    setFailed(false);
+    setReport(undefined);
+    try {
+      setReport(await request<Diagnostics>("/diagnostics"));
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const found = (ok:boolean) => ok ? t("已找到","Found") : t("未找到，请检查安装路径","Missing. Check the installation path.");
+  return <section className="card">
+    <div className="ws-row">
+      <strong>{t("系统诊断","System diagnostics")}</strong>
+      <button className="btn small" disabled={pending} onClick={check}>
+        {pending ? t("检查中…","Checking…") : t("检查环境","Check environment")}
+      </button>
+    </div>
+    {failed && <p role="alert">{t("检查失败，请确认服务正在运行后重试。","Check that the server is running and try again.")}</p>}
+    {report && <div role="status">
+      <small>Shotwright {report.version} · {new Date(report.checked_at).toLocaleString()}</small>
+      <p>FFmpeg · {found(report.ffmpeg_found)} ｜ FFprobe · {found(report.ffprobe_found)}</p>
+      <p>SQLite ({report.database_mode}) · {report.database_readable === null ? t("未启用","Disabled")
+        : report.database_readable ? t("可读取","Readable") : t("无法读取，请检查工作区和数据库版本","Cannot read. Check workspace and schema version.")}</p>
+      <p>{t("工作区磁盘可用空间","Free disk space")} · {report.free_mib === null ? t("未知","Unknown") : report.free_mib.toLocaleString()+" MiB"}</p>
+      <a download="shotwright-diagnostics.json" href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(report,null,2))}>
+        {t("下载诊断报告（不含路径、密钥和项目内容）","Download report without paths, keys or project data")}
+      </a>
+    </div>}
+  </section>;
+}
+
 export function Workspace() {
   const {lang}=useI18n();
   const l=(zh:string,en:string)=>lang==="zh"?zh:en;
@@ -106,6 +158,7 @@ export function Workspace() {
   return <main className="workspace">
     <div className="ws-row"><h1>{l("工作区","Workspace")}</h1>
       <button className="btn small ghost" disabled={busy} onClick={()=>setRefresh(x=>x+1)}>{l("刷新","Refresh")}</button></div>
+    <SystemDiagnostics/>
     <div className="ws-tabs">{(Object.keys(names) as Tab[]).map(t=><button key={t} className={"btn small "+(tab===t?"":"ghost")} aria-pressed={tab===t} onClick={()=>setTab(t)}>{names[t]}</button>)}</div>
     {tab==="manage"&&<ProjectManager refresh={refresh}/>}
     {error&&<p role="alert">{error}</p>}

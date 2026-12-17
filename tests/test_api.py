@@ -341,3 +341,32 @@ def test_prompt_override_is_sent_as_is_and_can_be_cleared(client):
     client.patch(base, json={"visual": {"prompt_override": ""}})
     back = client.get(f"{base}/prompt").json()
     assert back["manual"] is False and "换了描述" in back["text"]
+
+
+def test_diagnostics_private(client, settings, tmp_path):
+    settings.database_mode = "off"
+    settings.ffmpeg = str(tmp_path / "private-key-missing")
+    report = client.get("/api/v2/diagnostics").json()
+    assert set(report) == {
+        "version", "checked_at", "ffmpeg_found", "ffprobe_found",
+        "free_mib", "database_mode", "database_readable",
+    }
+    assert report["ffmpeg_found"] is False
+    assert report["database_readable"] is None
+    assert report["free_mib"] >= 0
+    assert "private-key" not in str(report)
+
+
+def test_diagnostics_partial_failure(client, settings, monkeypatch):
+    from shotwright.api.routes import system
+
+    def fail(*args):
+        raise OSError("private-path")
+
+    settings.database_mode = "on"
+    monkeypatch.setattr(system, "reader", fail)
+    monkeypatch.setattr(system.shutil, "disk_usage", fail)
+    response = client.get("/api/v2/diagnostics")
+    assert response.json()["database_readable"] is False
+    assert response.json()["free_mib"] is None
+    assert "private-path" not in response.text

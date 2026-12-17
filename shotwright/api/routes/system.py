@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import shutil
+import sqlite3
 import tempfile
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -12,6 +15,7 @@ from fastapi.responses import FileResponse
 from shotwright import __version__
 from shotwright.api.context import ApiContext
 from shotwright.core import languages, platforms
+from shotwright.db.engine import reader
 from shotwright.media import fonts as font_lib
 from shotwright.providers import registry, setup_guide
 from shotwright.providers.base import ProviderError
@@ -26,6 +30,32 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
     @api.get("/health")
     def health():
         return {"status": "ok", "version": __version__}
+
+    @api.get("/diagnostics")
+    def diagnostics():
+        # Export only explicitly selected values. Exceptions can include local paths.
+        root = ctx.store.root
+        mode = settings.database_mode
+        readable = None
+        if mode != "off":
+            try:
+                with reader(root):
+                    readable = True
+            except (OSError, sqlite3.Error, ValueError):
+                readable = False
+        try:
+            free = shutil.disk_usage(root).free // (1024 * 1024)
+        except OSError:
+            free = None
+        return {
+            "version": __version__,
+            "checked_at": datetime.now(UTC).isoformat(),
+            "ffmpeg_found": bool(shutil.which(settings.ffmpeg)),
+            "ffprobe_found": bool(shutil.which(settings.ffprobe)),
+            "free_mib": free,
+            "database_mode": mode,
+            "database_readable": readable,
+        }
 
     @api.get("/local-llm")
     def local_llm():
