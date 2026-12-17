@@ -61,3 +61,14 @@ test("打开项目后进入最近列表，备份可在独立目录恢复",async(
   await main.getByRole("button",{name:/异地恢复|Restore migrated copy/}).first().click();
   await expect(main.getByText(/restored-/)).toBeVisible({timeout:60000});
 });
+
+test("系统管理展示概览与诊断", async ({page})=>{
+  test.skip(process.env.SHOTWRIGHT_DATABASE_MODE!=="on");
+  await page.goto("/#/workspace");
+  const main=page.locator(".workspace");
+  await main.getByRole("button",{name:/^(系统管理|System)$/}).click();
+  await expect(main.locator(".system-stats strong")).toHaveCount(4);
+  await main.getByRole("button",{name:/检查环境|Check environment/}).click();
+  await expect(main.locator("a[download='shotwright-diagnostics.json']")).toBeVisible();
+  await expect(main.getByRole("button",{name:/健康检查|Check health/})).toBeVisible();
+});

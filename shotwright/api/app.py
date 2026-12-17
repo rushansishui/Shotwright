@@ -155,85 +155,105 @@ def create_app(settings: Settings | None = None, *, job_manager: JobManager | No
             if not pending_shots:
                 continue
             for shot in pending_shots:
-                pending = shot.visual.pending
-                if pending is None:
-                    continue
-                guard = (
-                    request_journal.request_lock(store, project.id, shot.id)
-                    if settings.database_mode == "on"
-                    else nullcontext()
-                )
-                try:
-                    with guard:
-                        if store.load(project.id).shot(shot.id).visual.pending != pending:
-                            continue
-                        task_id = pending.task_id
-                        recovered: list[str] = []
-                        try:
-                            recovered = visuals.resume_pending(store, settings, project, shot)
-                        except RemoteTaskFailed as exc:
-                            log.warning("收费任务 %s 已在远端失败：%s", task_id, exc)
-                        except ProviderError as exc:
-                            log.warning(
-                                "项目 %s 镜头 %s 的收费任务 %s 恢复失败：%s",
-                                project.id,
-                                shot.id,
-                                task_id,
-                                exc,
-                            )
-                            continue
-                        except Exception as exc:  # noqa: BLE001 - 后台线程不能因单个镜头崩掉
-                            log.exception("恢复收费任务时出错：%s", exc)
-                            continue
-                        try:
-                            with store.lock(project.id):
-                                latest = store.load(project.id)
-                                try:
-                                    target = latest.shot(shot.id)
-                                except KeyError:
-                                    continue
-                                if target.visual.pending != pending:
-                                    continue
-                                for asset_id in recovered:
-                                    if asset_id in project.assets:
-                                        latest.assets.setdefault(asset_id, project.assets[asset_id])
-                                if recovered:
-                                    merged = [*target.visual.candidates]
-                                    for asset_id in recovered:
-                                        if asset_id not in merged:
-                                            merged.append(asset_id)
-                                    target.visual.candidates = merged[-visuals.MAX_CANDIDATES :]
-                                    target.visual.selected = recovered[0]
-                                    known = {item.asset_id for item in target.visual.takes}
-                                    target.visual.takes = [
-                                        item
-                                        for item in target.visual.takes
-                                        if item.asset_id in target.visual.candidates
-                                    ] + [
-                                        item
-                                        for item in shot.visual.takes
-                                        if item.asset_id in recovered and item.asset_id not in known
-                                    ]
-                                    latest.cost_credits = round(
-                                        latest.cost_credits
-                                        + sum(
-                                            item.cost
-                                            for item in shot.visual.takes
-                                            if item.asset_id in recovered
-                                        ),
-                                        4,
-                                    )
-                                target.visual.pending = None
-                                store.save(latest)
-                                if settings.database_mode == "on":
-                                    request_journal.recovered(
-                                        store, project.id, shot.id, task_id, bool(recovered)
-                                    )
-                        except OSError as exc:
-                            log.warning("保存恢复结果失败：%s", exc)
+                _resume_one(project, shot)
 
-                except (Timeout, KeyError):
-                    continue
+    def _resume_one(project, shot, rid=None):
+        pending = shot.visual.pending
+        if pending is None:
+            return None
+        guard = (
+            request_journal.request_lock(store, project.id, shot.id)
+            if settings.database_mode == "on"
+            else nullcontext()
+        )
+        try:
+            with guard:
+                if store.load(project.id).shot(shot.id).visual.pending != pending:
+                    return None
+                task_id = pending.task_id
+                if rid:
+                    with request_journal.reader(store.root) as db:
+                        if not db.execute(
+                            """SELECT 1 FROM provider_requests WHERE id=? AND state='accepted'
+                        AND kind='video_gen' AND project_id=? AND shot_id=? AND remote_id=? AND provider=?""",
+                            (rid, project.id, shot.id, task_id, pending.provider),
+                        ).fetchone():
+                            return None
+                recovered: list[str] = []
+                try:
+                    recovered = visuals.resume_pending(store, settings, project, shot)
+                    if not recovered:
+                        if rid:
+                            raise HTTPException(409, "当前供应商不支持取回该任务，已保留记录")
+                        return None
+                except HTTPException:
+                    raise
+                except RemoteTaskFailed as exc:
+                    log.warning("收费任务 %s 已在远端失败：%s", task_id, exc)
+                except ProviderError as exc:
+                    if rid:
+                        raise HTTPException(409, "供应商暂未返回结果，请检查配置或稍后取回") from exc
+                    log.warning(
+                        "项目 %s 镜头 %s 的收费任务 %s 恢复失败：%s",
+                        project.id,
+                        shot.id,
+                        task_id,
+                        exc,
+                    )
+                    return None
+                except Exception as exc:  # noqa: BLE001 - 后台线程不能因单个镜头崩掉
+                    log.exception("恢复收费任务时出错：%s", exc)
+                    return None
+                try:
+                    with store.lock(project.id):
+                        latest = store.load(project.id)
+                        try:
+                            target = latest.shot(shot.id)
+                        except KeyError:
+                            return None
+                        if target.visual.pending != pending:
+                            return None
+                        for asset_id in recovered:
+                            if asset_id in project.assets:
+                                latest.assets.setdefault(asset_id, project.assets[asset_id])
+                        if recovered:
+                            merged = [*target.visual.candidates]
+                            for asset_id in recovered:
+                                if asset_id not in merged:
+                                    merged.append(asset_id)
+                            target.visual.candidates = merged[-visuals.MAX_CANDIDATES :]
+                            target.visual.selected = recovered[0]
+                            known = {item.asset_id for item in target.visual.takes}
+                            target.visual.takes = [
+                                item
+                                for item in target.visual.takes
+                                if item.asset_id in target.visual.candidates
+                            ] + [
+                                item
+                                for item in shot.visual.takes
+                                if item.asset_id in recovered and item.asset_id not in known
+                            ]
+                            latest.cost_credits = round(
+                                latest.cost_credits
+                                + sum(item.cost for item in shot.visual.takes if item.asset_id in recovered),
+                                4,
+                            )
+                        target.visual.pending = None
+                        store.save(latest)
+                        if settings.database_mode == "on":
+                            request_journal.recovered(store, project.id, shot.id, task_id, bool(recovered))
+                    return bool(recovered)
+                except OSError as exc:
+                    if rid:
+                        raise HTTPException(409, "结果保存失败，请检查磁盘和权限后重试") from exc
+                    log.warning("保存恢复结果失败：%s", exc)
+
+        except Timeout as exc:
+            if rid:
+                raise HTTPException(409, "任务正在取回，请等待完成") from exc
+            return None
+        except KeyError:
+            return None
 
     app = FastAPI(title="Shotwright", version=__version__, lifespan=lifespan)
     app.state.catalog = catalog
@@ -318,6 +338,27 @@ def create_app(settings: Settings | None = None, *, job_manager: JobManager | No
         workspace,
     ):
         module.register(api, ctx)
+
+    @api.post("/workspace/requests/{rid}/resume")
+    def resume_request(rid: str):
+        if settings.database_mode != "on":
+            raise HTTPException(409, "请启用 SQLite")
+        with request_journal.reader(store.root) as db:
+            row = db.execute(
+                """SELECT project_id,shot_id FROM provider_requests WHERE id=?
+                AND state='accepted' AND kind='video_gen' AND remote_id IS NOT NULL AND remote_id!=''""",
+                (rid,),
+            ).fetchone()
+        if not row:
+            raise HTTPException(409, "仅可取回已受理且有远程编号的视频")
+        try:
+            project = store.load(row[0])
+            result = _resume_one(project, project.shot(row[1]), rid)
+        except (KeyError, ProjectNotFound, OSError, ValueError) as exc:
+            raise HTTPException(409, "项目或镜头已变化，请刷新") from exc
+        if result is None:
+            raise HTTPException(409, "未取回结果，请检查任务状态、服务配置或稍后重试")
+        return {"state": "completed" if result else "failed"}
 
     app.include_router(api)
 

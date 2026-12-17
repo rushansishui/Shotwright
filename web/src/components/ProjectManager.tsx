@@ -11,11 +11,11 @@ type Bin = {id:string;title:string;deleted:number;purging?:boolean};
 const date=(stamp:number)=>new Date(stamp*1000).toLocaleString();
 const path="/workspace/projects";
 
-export function ProjectManager({refresh}:{refresh:number}){
+export function ProjectManager({refresh,system=false}:{refresh:number;system?:boolean}){
   const {lang}=useI18n();
   const t=(cn:string,en:string)=>lang==="zh"?cn:en;
   const labels={all:t("全部项目","All"),favorites:t("收藏","Favorites"),recent:t("最近打开","Recent"),trash:t("回收站","Trash"),backup:t("备份恢复","Backups")};
-  const [view,setView]=useState<keyof typeof labels>("all");
+  const [view,setView]=useState<keyof typeof labels>(system?"backup":"all");
   const [list,setList]=useState<List>({items:[],tags:[],has_more:false});
   const [bin,setBin]=useState<Bin[]>([]);
   const [backups,setBackups]=useState<{directory:string;items:Backup[]}>({directory:"",items:[]});
@@ -65,7 +65,7 @@ export function ProjectManager({refresh}:{refresh:number}){
   }
   const empty=<p className="muted">{t("暂无符合条件的记录","No matching records")}</p>;
   return <div className="pm">
-    <div className="ws-tabs">{(Object.keys(labels) as (keyof typeof labels)[]).map(v=><button key={v} className="btn small ghost" aria-pressed={view===v} onClick={()=>{setView(v);setPage(0);setTag("");setQ("");setHistory("");setNotice("");}}>{labels[v]}</button>)}</div>
+    {!system&&<div className="ws-tabs">{(Object.keys(labels) as (keyof typeof labels)[]).map(v=><button key={v} className="btn small ghost" aria-pressed={view===v} onClick={()=>{setView(v);setPage(0);setTag("");setQ("");setHistory("");setNotice("");}}>{labels[v]}</button>)}</div>}
     {error&&<div role="alert">{error}</div>}
     {notice&&<p role="status">{notice}</p>}
     {busy&&<p role="status">{t("正在处理，请稍候…","Working…")}</p>}

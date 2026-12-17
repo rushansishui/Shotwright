@@ -128,6 +128,17 @@ def restore_pending(store):
                         project = store.load(pid)
                         visual = project.shot(sid).visual
                         if visual.pending is None:
+                            # The project save can commit just before the journal update.
+                            if any(
+                                (asset := project.assets.get(aid)) is not None
+                                and asset.source == provider
+                                and asset.meta.get("resumed_from") == remote
+                                and store.asset_path(project, aid).is_file()
+                                for aid in visual.candidates
+                            ):
+                                with writer(store.root) as db:
+                                    transition(db, rid, "completed")
+                                continue
                             visual.pending = PendingTask(provider=provider, task_id=remote, kind="video_gen")
                             store.save(project)
         except (Timeout, KeyError, ValueError, OSError):

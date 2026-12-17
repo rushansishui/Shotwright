@@ -8,7 +8,7 @@ An open-source AI short-video tool that runs on your own machine: the script is 
 
 Shotwright is built around the *shot*. The script is split into shots, and each shot picks its own visual source (stock search, AI generation, or your own uploaded image or video). Any shot can be replaced, locked or redone by itself. Change one shot and only that shot is re-rendered, plus the final assembly.
 
-> **Current release [v1.0.1](https://github.com/rushansishui/Shotwright/releases/tag/v1.0.1)** · [Workspace and upgrades](#workspace-and-upgrades) · [Release notes in Chinese](docs/RELEASE_1.0.1.md)
+> **Current release [v1.0.2](https://github.com/rushansishui/Shotwright/releases/tag/v1.0.2)** · [Workspace and upgrades](#workspace-and-upgrades) · [Release notes in Chinese](docs/RELEASE_1.0.2.md)
 >
 > Use the workspace to organize projects, track renders and AI generation requests, find assets, review costs and schedule backups.
 
@@ -67,6 +67,8 @@ Which to pick: with only a product image and a need for many sales videos fast, 
 
 For creation and editing details, see [docs/FEATURES.en.md](docs/FEATURES.en.md).
 ## Workspace and upgrades
+
+Open Workspace → System to review disk space, database statistics and backups. Pause edits and back up before compacting.
 
 Open **Workspace** in the top navigation or visit the [local workspace](http://127.0.0.1:8000/#/workspace). If the server selects another port, append `/#/workspace` to the address it prints.
 
@@ -149,7 +151,7 @@ Most disk space goes to assets: projects using AI video and 1080p stock footage 
 
 **Windows installer**: [download the latest Shotwright-setup.exe](https://github.com/rushansishui/Shotwright/releases/latest/download/Shotwright-setup.exe) (or the versioned `Shotwright-<version>-setup.exe` from the [Releases](https://github.com/rushansishui/Shotwright/releases/latest) page) and run it. No admin rights needed, and no separate Python, Node.js or FFmpeg install (they are bundled). Open it from the Start menu or desktop icon: the app opens in its own desktop window (using the system WebView2, built into Windows 11 and installed with Edge on Windows 10); closing the window stops the server. Without WebView2 it falls back to your browser. To use your own browser, open "Shotwright (Browser)" from the Start menu. Settings, projects and logs live in `%LOCALAPPDATA%\Shotwright` (“Shotwright Data” in the Start menu) and survive uninstalls and upgrades. If something goes wrong, run `Shotwright.exe doctor` in a terminal to check the environment.
 
-> The Windows installer is unsigned. Before installing v1.0.1, run `Get-FileHash .\Shotwright-setup.exe -Algorithm SHA256` in the download folder and compare the result with the [published checksum](https://github.com/rushansishui/Shotwright/releases/download/v1.0.1/Shotwright-setup.exe.sha256). Do not run the installer if the values differ.
+> The Windows installer is unsigned. Before installing v1.0.2, run `Get-FileHash .\Shotwright-setup.exe -Algorithm SHA256` in the download folder and compare the result with the [published checksum](https://github.com/rushansishui/Shotwright/releases/download/v1.0.2/Shotwright-setup.exe.sha256). Do not run the installer if the values differ.
 
 Publishing a release (maintainers): update the project version in `pyproject.toml`, `shotwright/__init__.py`, `web/package.json` and `web/package-lock.json` and push to `main`, then `git tag v<version>` and `git push origin v<version>`. GitHub Actions checks that the tag matches the Python and web package versions, then builds and tests the installer and attaches it to the Release; the download link above always points to the newest one.
 

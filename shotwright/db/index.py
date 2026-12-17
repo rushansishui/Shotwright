@@ -14,17 +14,17 @@ from . import resources
 from .engine import check_workspace, database_path, maintenance_lock, reader, writer
 
 
-def scan(root, *, inventory=None):
+def scan(root, *, inventory=None, progress=None):
     store = ProjectStore(root)
     records = []
     errors = []
-    for directory in sorted(root.iterdir()):
-        if directory.name.startswith("."):
-            continue
+    directories = sorted(d for d in root.iterdir() if not d.name.startswith("."))
+
+    def inspect(directory):
         path = directory / "project.json"
         try:
             if not path.is_file():
-                continue
+                return None
             if path.resolve() != path:
                 raise ValueError("项目文件路径异常")
             stat = path.stat()
@@ -32,18 +32,35 @@ def scan(root, *, inventory=None):
             if project.id != directory.name:
                 raise ValueError("项目 ID 与目录不匹配")
             data = summarize(store, project)
-            if inventory is not None:
-                inventory[project.id] = resources.collect(store, project)
-            records.append((data, project.revision, stat.st_mtime_ns, stat.st_size))
+            assets = resources.collect(store, project) if inventory is not None else None
+            return (data, project.revision, stat.st_mtime_ns, stat.st_size), assets
         except (OSError, ValueError, KeyError) as exc:
-            errors.append({"directory": directory.name, "error": type(exc).__name__})
+            return {"directory": directory.name, "error": type(exc).__name__}
+
+    # Bound outstanding disk reads and keep all SQLite writes on the caller thread.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for start in range(0, len(directories), 64):
+            batch = directories[start : start + 64]
+            results = pool.map(inspect, batch) if len(directories) >= 100 else map(inspect, batch)
+            for count, result in enumerate(results, start + 1):
+                if progress:
+                    progress("scan", count, len(directories))
+                if isinstance(result, dict):
+                    errors.append(result)
+                elif result is not None:
+                    row, assets = result
+                    records.append(row)
+                    if inventory is not None:
+                        inventory[row[0]["id"]] = assets
     return records, errors
 
 
-def rebuild(root):
+def rebuild(root, progress=None):
     root = root.resolve(strict=True)
     inventory = {}
-    rows, errors = scan(root, inventory=inventory)
+    rows, errors = scan(root, inventory=inventory, progress=progress)
     # Never replace a good snapshot with a partial one.
     if errors:
         return {"indexed": 0, "valid": len(rows), "errors": errors}
@@ -54,10 +71,23 @@ def rebuild(root):
         db.execute("UPDATE renders SET available=0")
         now = time.time()
         db.execute("UPDATE projects SET lifecycle='missing' WHERE lifecycle='active'")
-        for item, revision, mtime, size in rows:
+        for count, (item, revision, mtime, size) in enumerate(rows):
+            if progress:
+                progress("write", count, len(rows))
             insert_summary(db, item, revision, mtime, size, now)
             resources.sync(db, item["id"], inventory[item["id"]], item["created_at"])
         resources.cleanup(db)
+        # Abort the transaction if files changed while the snapshot was built.
+        observed = {}
+        for directory in root.iterdir():
+            if directory.name.startswith("."):
+                continue
+            path = directory / "project.json"
+            if path.is_file():
+                stat = path.stat()
+                observed[directory.name] = (stat.st_mtime_ns, stat.st_size)
+        if observed != {item["id"]: (mtime, size) for item, _, mtime, size in rows}:
+            raise ValueError("重建期间项目发生变化，已回滚。请暂停编辑后重试")
     return {"indexed": len(rows), "errors": []}
 
 

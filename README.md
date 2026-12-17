@@ -8,7 +8,7 @@
 
 Shotwright 以"镜头"为核心：文案被拆成一个个镜头，每个镜头可以单独选择画面来源（素材库检索、AI 生成、上传图片或视频），可以替换、锁定、单独重做。改一个镜头，只会重新渲染这个镜头，再加上最后的拼接导出。
 
-> **当前版本 [v1.0.1](https://github.com/rushansishui/Shotwright/releases/tag/v1.0.1)** · [工作区与升级](#工作区与升级) · [版本说明](docs/RELEASE_1.0.1.md)
+> **当前版本 [v1.0.2](https://github.com/rushansishui/Shotwright/releases/tag/v1.0.2)** · [工作区与升级](#工作区与升级) · [版本说明](docs/RELEASE_1.0.2.md)
 >
 > 在工作区统一管理项目、查看渲染和 AI 生成记录、查找素材、核对费用，并设置自动备份。
 
@@ -73,6 +73,8 @@ pip install -e ".[dev]" && shotwright serve --open
 创作与剪辑功能详见 [docs/FEATURES.md](docs/FEATURES.md)。
 
 ## 工作区与升级
+
+进入「工作区 → 系统管理」查看磁盘余量、数据库统计和备份计划。压缩前请暂停编辑并备份。
 
 打开顶部的「工作区」，或访问 [本机工作区](http://127.0.0.1:8000/#/workspace)。如果启动时端口变了，请使用终端显示的地址并加上 `/#/workspace`。
 
@@ -151,7 +153,7 @@ AI 写文案、AI 视频 / 图片和配音都在云端完成，本机只负责�
 
 **Windows 安装包**：[下载最新版 Shotwright-setup.exe](https://github.com/rushansishui/Shotwright/releases/latest/download/Shotwright-setup.exe)（或在 [Releases](https://github.com/rushansishui/Shotwright/releases/latest) 页面下载带版本号的 `Shotwright-<版本>-setup.exe`），双击安装，不需要管理员权限，也不用另装 Python、Node.js 和 FFmpeg（都已打包在内）。装好后从开始菜单或桌面图标打开，界面显示在独立的桌面窗口里（用系统自带的 WebView2，Windows 11 自带，Windows 10 一般随 Edge 更新已装好），关掉窗口就停止服务；电脑上没有 WebView2 时自动改用浏览器打开。想用自己的浏览器时，从开始菜单的「Shotwright (Browser)」打开。配置、项目和日志放在 `%LOCALAPPDATA%\Shotwright`（开始菜单里的「Shotwright Data」），卸载和升级都不会删掉。遇到问题可以在命令行运行 `Shotwright.exe doctor` 检查环境。
 
-> Windows 安装包尚未签名。安装 v1.0.1 前，在下载目录运行 `Get-FileHash .\Shotwright-setup.exe -Algorithm SHA256`，与 [GitHub 发布的校验值](https://github.com/rushansishui/Shotwright/releases/download/v1.0.1/Shotwright-setup.exe.sha256) 比对。如果不一致，请勿运行。
+> Windows 安装包尚未签名。安装 v1.0.2 前，在下载目录运行 `Get-FileHash .\Shotwright-setup.exe -Algorithm SHA256`，与 [GitHub 发布的校验值](https://github.com/rushansishui/Shotwright/releases/download/v1.0.2/Shotwright-setup.exe.sha256) 比对。如果不一致，请勿运行。
 
 发布新版本（维护者）：同步更新 `pyproject.toml`、`shotwright/__init__.py`、`web/package.json` 和 `web/package-lock.json` 中的项目版本号并推到 `main`，然后 `git tag v<版本>` 再 `git push origin v<版本>`。GitHub Actions 会先检查标签和前后端包版本号是否一致，再自动打包、安装测试，并把安装包附到 Release 上，上面的下载链接自动指向最新版。想要国内镜像直链时，在仓库的 Actions 设置里配好兼容 S3 的对象存储（腾讯云 COS、阿里云 OSS 等，见 `.github/workflows/release-windows.yml` 里「Upload to China mirror」一步的说明），发版时会自动上传，Release 说明里会带上国内地址。
 

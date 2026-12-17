@@ -3,7 +3,7 @@ import { request } from "../api";
 import { useI18n } from "../i18n";
 
 type Policy = {running:boolean;checked:number;due:number;enabled:boolean; hours:number; keep:number; last:number; error:string; retry:number};
-type Health = {consistent:boolean; project_index:number; project_search:number; database:number; free:number; pending:number};
+type Health = {archives:{created:number;size:number}[]; schema:string; sqlite:string; reusable:number; tables:Record<string,number>; consistent:boolean; project_index:number; project_search:number; database:number; free:number; pending:number};
 const size=(bytes:number)=> bytes>=1073741824 ? (bytes/1073741824).toFixed(1)+" GiB" :
   bytes>=1048576 ? (bytes/1048576).toFixed(1)+" MiB" : Math.ceil(bytes/1024)+" KiB";
 const when=(s:number)=>new Date(s*1000).toLocaleString();
@@ -32,11 +32,24 @@ export function WorkspaceMaintenance({refresh}:{refresh:number}){
     },30000);
     return ()=>{active=false;window.clearInterval(timer);};
   },[busy]);
-  async function run(action:"save"|"inspect"|"repair"){
+  const [progress,setProgress]=useState<{phase:string;done:number;total:number}|null>(null);
+  useEffect(()=>{
+    if(!busy)return;
+    let active=true;
+    const id=window.setInterval(()=>request<typeof progress>("/workspace/maintenance/progress")
+      .then(p=>{if(active)setProgress(p);}).catch(()=>{}),750);
+    return ()=>{active=false;window.clearInterval(id);setProgress(null);};
+  },[busy]);
+  async function run(action:"save"|"inspect"|"repair"|"archive"|"compact"){
+    if(action==="compact"&&!window.confirm(t("暂停编辑后归档并压缩数据库？期间写入可能等待。","Pause editing, archive and compact? Writes may wait.")))return;
     if(action==="repair"&&!window.confirm(t("暂停编辑后重建项目索引？项目文件会保留。","Pause edits and rebuild the project index? Project files will be preserved.")))return;
     setBusy(true);setError("");setMessage("");
     try{
-      if(action==="save"&&policy){
+      if(action==="compact"||action==="archive"){
+        const data=await request<{archive:string;before:number;after:number}>("/workspace/maintenance/archive?compact="+(action==="compact"),{method:"POST"});
+        setReport(undefined);
+        setMessage(t("数据库已归档（不含媒体）","Database archived without media")+" · "+data.archive+" · "+size(data.before)+" → "+size(data.after));
+      }else if(action==="save"&&policy){
         const {enabled,hours,keep}=policy;
         setPolicy(await request<Policy>("/workspace/schedule",{method:"PUT",body:JSON.stringify({enabled,hours,keep})}));
         setMessage(t("备份计划已保存","Schedule saved"));
@@ -75,7 +88,21 @@ export function WorkspaceMaintenance({refresh}:{refresh:number}){
         <button className="btn small" disabled={busy} onClick={()=>run("inspect")}>{t("健康检查","Check health")}</button>
         <button className="btn small ghost" disabled={busy} onClick={()=>run("repair")}>{t("重建并优化索引","Rebuild and optimize")}</button>
       </div>
+      <div className="ws-tabs">
+        <button className="btn small ghost" disabled={busy} onClick={()=>run("archive")}>{t("归档数据库","Archive database")}</button>
+        <button className="btn small ghost" disabled={busy} onClick={()=>run("compact")}>{t("归档并压缩","Archive and compact")}</button>
+      </div>
+      {progress&&<label>{progress.phase==="compact"?t("压缩期间请暂停写入","Compacting. Pause writes."):progress.phase==="archive"?t("正在归档","Archiving"):progress.phase==="scan"?t("扫描目录","Scanning"):t("写入索引","Indexing")} {progress.done}/{progress.total}
+        <progress value={progress.done} max={progress.total||1}/></label>}
       {report&&<>
+        <p>SQLite {report.sqlite} · {t("结构版本","Schema")} {report.schema} · {t("可复用空间","Reusable space")} {size(report.reusable)}</p>
+        {report.archives.length>0&&<details><summary>{t("最近数据库归档大小","Recent database archive sizes")}</summary>
+          <dl>{report.archives.map((entry,i)=><div key={i}><dt>{when(entry.created)}</dt><dd>{size(entry.size)}</dd></div>)}</dl>
+        </details>}
+        <details><summary>{t("数据表记录数","Table counts")}</summary>
+          <dl>{Object.entries(report.tables).map(([name,count])=><div key={name}><dt>{name}</dt><dd>{count}</dd></div>)}</dl>
+        </details>
+        <a download="sqlite-health.json" href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(report,null,2))}>{t("下载数据库报告","Download database report")}</a>
         <strong role="status">{report.consistent?t("完整性与索引检查通过","Integrity and index checks passed"):t("索引异常，请重建","Index mismatch, rebuild required")}</strong>
         <dl>{[[t("项目 / 搜索记录","Projects / searchable"),report.project_index+" / "+report.project_search],
           [t("待核对请求","Pending requests"),report.pending],[t("数据库主文件","Database file"),size(report.database)],[t("磁盘可用","Free space"),size(report.free)]].map(([key,val])=><div key={key}><dt>{key}</dt><dd>{val}</dd></div>)}</dl>

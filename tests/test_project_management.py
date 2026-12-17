@@ -405,3 +405,148 @@ def test_failed_create_leaves_no_directory(store, monkeypatch):
         store.create(p)
     assert not store.project_dir(p.id).exists()
     assert p.revision == 0
+
+
+def test_archive_compact_and_mirror(managed, tmp_path, monkeypatch):
+    from shotwright.db import maintenance
+    from shotwright.db.engine import database_path
+
+    c, pid = managed
+    root = c.app.state.store.root
+    target = tmp_path / "mirror"
+    target.mkdir()
+    monkeypatch.setenv("SHOTWRIGHT_BACKUP_MIRROR", str(target))
+    maintenance.configure(root, maintenance.Policy(enabled=True))
+    maintenance.tick(c.app.state.catalog)
+    copy = next(target.glob("*/manifest.json"))
+    assert maintenance.backups.read_manifest(copy.parent)["automatic"]
+    for flag in ("false", "true"):
+        result = c.post(W + "/maintenance/archive?compact=" + flag)
+        assert result.is_success, result.text
+        assert (database_path(root).parent / "backups" / result.json()["archive"]).is_file()
+        report = c.post(W + "/maintenance").json()
+        assert report["consistent"] and "jobs" in report["tables"]
+        assert report["archives"][0]["size"] > 0
+        assert report["reusable"] >= 0
+        assert c.app.state.store.load(pid).id == pid
+    assert c.get(W + "/maintenance/progress").json() is None
+    assert c.post(W + "/requests/unknown/resume").status_code == 409
+
+
+def test_manual_recovery(managed, monkeypatch, tmp_path):
+    from shotwright.core.models import PendingTask
+    from shotwright.db import requests as journal
+    from shotwright.db.engine import writer
+    from shotwright.providers.base import ProviderError
+    from shotwright.services import visuals
+
+    c, pid = managed
+    store = c.app.state.store
+    project = store.load(pid)
+    shot = project.shots[0]
+    shot.visual.pending = PendingTask(provider="fakevid", task_id="remote", kind="video_gen")
+    store.save(project)
+    with writer(store.root) as db:
+        db.execute(
+            "INSERT INTO provider_requests VALUES(?,?,?,?,?,?,'accepted',1,1,'hash')",
+            ("r", pid, shot.id, "video_gen", "fakevid", "remote"),
+        )
+    url = W + "/requests/r/resume"
+    calls = []
+
+    def resume(store, settings, project, shot):
+        calls.append(shot.visual.pending.task_id)
+        if len(calls) == 1:
+            raise ProviderError("offline")
+        path = tmp_path / "result.mp4"
+        path.write_bytes(b"video")
+        return [
+            store.add_asset(project, path, kind="video", source="fakevid", meta={"resumed_from": "remote"}).id
+        ]
+
+    monkeypatch.setattr(visuals, "resume_pending", resume)
+    with journal.request_lock(store, pid, shot.id):
+        assert c.post(url).status_code == 409
+    assert c.post(url).status_code == 409
+    assert store.load(pid).shots[0].visual.pending
+    with monkeypatch.context() as patch:
+
+        def fail_save(*args):
+            raise OSError("disk full")
+
+        patch.setattr(store, "save", fail_save)
+        assert c.post(url).status_code == 409
+        assert store.load(pid).shots[0].visual.pending
+    assert c.post(url).json() == {"state": "completed"}
+    assert c.post(url).status_code == 409
+    assert calls == ["remote", "remote", "remote"]
+    saved = store.load(pid)
+    assert saved.shots[0].visual.selected in saved.assets
+    with writer(store.root) as db:
+        db.execute("UPDATE provider_requests SET state='accepted' WHERE id='r'")
+    journal.restore_pending(store)
+    assert store.load(pid).shots[0].visual.pending is None
+    with journal.reader(store.root) as db:
+        assert db.execute("SELECT state FROM provider_requests WHERE id='r'").fetchone() == ("completed",)
+
+
+def test_retry_mirror_without_duplicate_backup(managed, tmp_path, monkeypatch):
+    from shotwright.db import maintenance
+
+    c, _ = managed
+    catalog = c.app.state.catalog
+    root = catalog.store.root
+    target = tmp_path / "unmounted"
+    monkeypatch.setenv("SHOTWRIGHT_BACKUP_MIRROR", str(target))
+    maintenance.configure(root, maintenance.Policy(enabled=True))
+    maintenance.tick(catalog)
+    state = maintenance.read(root)
+    key = state.pending_mirror
+    assert key and state.retry and not target.exists()
+    target.mkdir()
+    state.retry = 0
+    maintenance.location(root).write_text(state.model_dump_json(), encoding="utf8")
+    maintenance.tick(catalog)
+    assert (target / key / "manifest.json").is_file()
+    assert not maintenance.read(root).pending_mirror
+    assert len(maintenance.backups.manifests(root)) == 1
+
+
+def test_rebuild_rolls_back_changed_snapshot(managed):
+    import pytest
+
+    from shotwright.db.engine import reader
+    from shotwright.db.index import rebuild
+
+    c, pid = managed
+    root = c.app.state.store.root
+    assert c.post(W + "/maintenance").is_success
+    path = root / pid / "project.json"
+
+    def race(phase, done, total):
+        if phase == "write":
+            path.write_bytes(path.read_bytes() + b" ")
+
+    with pytest.raises(ValueError, match="回滚"):
+        rebuild(root, progress=race)
+    with reader(root) as db:
+        assert db.execute("SELECT count(*) FROM project_index").fetchone() == (1,)
+
+
+def test_mirror_failure_keeps_local_retention(managed, monkeypatch):
+    from shotwright.db import maintenance
+
+    c, _ = managed
+    catalog = c.app.state.catalog
+    root = catalog.store.root
+    monkeypatch.setenv("SHOTWRIGHT_BACKUP_MIRROR", str(root))
+    maintenance.configure(root, maintenance.Policy(enabled=True, keep=1))
+    for _ in range(2):
+        maintenance.tick(catalog)
+        state = maintenance.read(root)
+        assert state.pending_mirror and state.error
+        state.last = state.retry = 0
+        maintenance.location(root).write_text(state.model_dump_json(), encoding="utf8")
+    assert len(maintenance.backups.manifests(root)) == 1
+    with catalog.lock:
+        assert c.post(W + "/maintenance/archive?compact=true").status_code == 409

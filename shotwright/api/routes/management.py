@@ -392,7 +392,7 @@ def register(api: APIRouter, ctx: ApiContext):
             running=bool(ctx.catalog.scheduler and ctx.catalog.scheduler.is_alive()),
             checked=ctx.catalog.last_check,
             due=max(state.retry, state.last + state.hours * 3600)
-            if state.enabled and state.last
+            if state.enabled and state.last and not state.pending_mirror
             else state.retry,
         )
 
@@ -403,6 +403,24 @@ def register(api: APIRouter, ctx: ApiContext):
             maintenance.configure(root, policy)
             return schedule()
         except (OSError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @api.get("/workspace/maintenance/overview")
+    def overview():
+        enabled()
+        return maintenance.overview(ctx.catalog)
+
+    @api.get("/workspace/maintenance/progress")
+    def progress():
+        enabled()
+        return getattr(ctx.catalog, "progress", None)
+
+    @api.post("/workspace/maintenance/archive")
+    def archive(compact: bool = False):
+        enabled()
+        try:
+            return maintenance.preserve(ctx.catalog, compact)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             raise HTTPException(409, str(exc)) from exc
 
     @api.post("/workspace/maintenance")

@@ -50,3 +50,7 @@
 .task-panel .ws-row>a:first-child:hover{text-decoration:underline}
 .task-panel video{display:block;width:min(100%,640px);max-height:55vh;margin:16px auto;border-radius:10px;background:#111}
 @media(max-width:740px){.task-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.task-stats button{padding:10px}.task-panel .ws-row>a:first-child{flex-basis:100%}.task-panel input{min-width:0}}
+
+.system-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:16px 0}
+.system-stats>div{padding:12px;border:1px solid var(--line);border-radius:10px}
+.system-stats strong{display:block;font-size:1.3rem;font-variant-numeric:tabular-nums}
