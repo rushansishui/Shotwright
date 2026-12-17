@@ -161,28 +161,47 @@ To build it yourself, run `powershell -ExecutionPolicy Bypass -File scripts\buil
 
 For a manual install you need Python 3.11+, [FFmpeg](https://ffmpeg.org/download.html) (with libass, which most builds include) and Node.js 20+ (only for building the web UI).
 
-```bash
-# 1. Install the backend
+Run one of the following blocks from the repository root. Existing `config.toml` files are preserved. Omit `,asr` if you do not need local speech recognition.
+
+**Windows PowerShell**
+
+```powershell
 python -m venv .venv
-.venv\Scripts\activate          # macOS / Linux: source .venv/bin/activate
-pip install -e ".[dev,asr]"   # asr: local speech recognition for the Cut page (faster-whisper); drop it if you won't use Cut
-
-# 2. Configure (optional): copy the template and fill in Pixabay and LLM API keys
-copy config.example.toml config.toml   # macOS / Linux: cp
-
-# 3. Build the web UI
-cd web && npm install && npm run build && cd ..
-
-# 4. Start
-shotwright serve
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,asr]"
+if (-not (Test-Path config.toml)) { Copy-Item config.example.toml config.toml }
+npm --prefix web ci
+npm --prefix web run build
+.\.venv\Scripts\python.exe -m shotwright serve
 ```
 
-Then open <http://127.0.0.1:8000>. On Windows you can simply double-click `start.bat` to start and `restart.bat` to restart (it first stops the old server on port 8000). For frontend development, run `cd web && npm run dev` in another terminal and visit <http://localhost:5173>.
+**macOS / Linux**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev,asr]"
+if [ ! -e config.toml ]; then cp config.example.toml config.toml; fi
+npm --prefix web ci
+npm --prefix web run build
+.venv/bin/python -m shotwright serve
+```
+
+Then open <http://127.0.0.1:8000>. On Windows you can simply double-click `start.bat` to start and `restart.bat` to restart (it first stops the old server on port 8000). For frontend development, run `npm --prefix web run dev` in another terminal and visit <http://localhost:5173>.
 
 ### Docker
 
+**Windows PowerShell**
+
+```powershell
+New-Item -ItemType Directory -Force -Path docker-data | Out-Null
+if (-not (Test-Path docker-data/config.toml)) { Copy-Item config.example.toml docker-data/config.toml }
+docker compose up -d --build
+```
+
+**macOS / Linux**
+
 ```bash
-mkdir docker-data && cp config.example.toml docker-data/config.toml   # fill in keys as needed
+mkdir -p docker-data
+if [ ! -e docker-data/config.toml ]; then cp config.example.toml docker-data/config.toml; fi
 docker compose up -d --build
 ```
 
