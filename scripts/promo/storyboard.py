@@ -180,6 +180,12 @@ LONG: dict[str, list[PromoShot]] = {
         ),
         PromoShot(
             "record",
+            "有商品资料的话，展开表单，填上羽绒服的型号、尺码和穿着场景。选择新品介绍，点填入视频诉求，再核对参数。",
+            "商品资料填写",
+            "product",
+        ),
+        PromoShot(
+            "record",
             "接着写出逐段口播脚本，可以改字、调顺序、增删段落。定稿后生成分镜：文案一字不改，AI 只负责配画面。",
             "脚本定稿 → 分镜",
             "script",
@@ -271,6 +277,42 @@ LONG: dict[str, list[PromoShot]] = {
             "settings",
         ),
         PromoShot(
+            "record",
+            "需要修改上周的广告？打开工作区，进入项目管理，搜索标题，就能找回之前的版本。",
+            "工作区与项目管理",
+            "projects",
+        ),
+        PromoShot(
+            "record",
+            "在任务中心，打开一条渲染任务的执行记录，查看进度。付费生成结果不明时，先核对供应商记录，再决定是否重试。",
+            "任务中心",
+            "jobs",
+        ),
+        PromoShot(
+            "record",
+            "想再用那张羽绒服的照片？进入素材中心，筛选图片，就能找到之前用过的素材。",
+            "素材中心",
+            "assets",
+        ),
+        PromoShot(
+            "record",
+            "费用分析可以按项目和模型查看开销。这里有些数字是估算，实际费用以供应商账单为准。",
+            "费用分析",
+            "costs",
+        ),
+        PromoShot(
+            "record",
+            "如果导出遇到问题，点检查环境，先看依赖是否齐全。也可以下载诊断报告，里面不含路径、密钥和项目内容。",
+            "系统诊断与报告导出",
+            "diagnostics",
+        ),
+        PromoShot(
+            "record",
+            "第一次使用，点击最近项目旁的示例，就能打开示例工程，不用配置密钥也能试着渲染。",
+            "下载与示例项目",
+            "sample",
+        ),
+        PromoShot(
             "scene",
             "Shotwright 镜匠，开源免费，有 Windows 安装包。在 GitHub 上搜索 Shotwright 就能下载。",
             action="outro",
@@ -302,6 +344,12 @@ LONG: dict[str, list[PromoShot]] = {
             "a full brief, and marks any facts it doesn't know so you can fill them in.",
             "Idea to brief",
             "idea",
+        ),
+        PromoShot(
+            "record",
+            "Have a spec sheet? Enter the jacket model, sizes and when kids might wear it. Choose Product launch, click Fill video brief, and check the details.",
+            "Product details",
+            "product",
         ),
         PromoShot(
             "record",
@@ -400,6 +448,42 @@ LONG: dict[str, list[PromoShot]] = {
             "and footage stay on your own computer.",
             "Any model · Runs locally",
             "settings",
+        ),
+        PromoShot(
+            "record",
+            "Need to revise last week's ad? Open Projects in the workspace and search by title to find it.",
+            "Workspace and projects",
+            "projects",
+        ),
+        PromoShot(
+            "record",
+            "In Jobs, open Events to see how a render progressed. If a paid generation stalls, check your provider's records before trying again.",
+            "Job history",
+            "jobs",
+        ),
+        PromoShot(
+            "record",
+            "Need that jacket photo again? Go to Assets and filter by image to find it.",
+            "Find images",
+            "assets",
+        ),
+        PromoShot(
+            "record",
+            "Compare costs by project and model. Some figures are estimates, so check them against your provider's bill.",
+            "Compare costs",
+            "costs",
+        ),
+        PromoShot(
+            "record",
+            "Trouble exporting? Click Check environment to look for missing tools. Download a diagnostic report without file paths, keys or project data.",
+            "System diagnostics",
+            "diagnostics",
+        ),
+        PromoShot(
+            "record",
+            "First time here? Click Sample next to Recent projects. You can render the sample video without an API key.",
+            "Download and try the sample",
+            "sample",
         ),
         PromoShot(
             "scene",
