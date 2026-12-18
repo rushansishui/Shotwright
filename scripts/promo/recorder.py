@@ -54,7 +54,7 @@ LABELS = {
     "write_own": r"自己写口播脚本|Write my own script",
     "write_myself": r"跳过，自己写诉求|Skip, I'll write the brief",
     "settings": r"^(服务设置|Settings)$",
-    "render": r"生成视频|重新渲染|Render video|Re-render",
+    "render": r"生成视频|重新渲染|Render video|Render again|Re-render",
     "ai_fix": r"让 AI 按建议改写描述|Let AI rewrite it",
     "keyframes": r"先出 3 张关键帧|3 keyframes first",
     "translate": r"翻译并生成|Translate",
@@ -280,7 +280,11 @@ def act_rerender(s: Session, demo: Demo) -> None:
     page = s.page
     text = page.locator("article.shot textarea").first
     s.click_required(text)
-    line = demo.new_line if text.input_value() != demo.new_line else f"{demo.new_line} ✓"
+    line = (
+        demo.new_line
+        if text.input_value() != demo.new_line
+        else demo.new_line.rstrip("！!") + ("。" if demo.lang == "zh" else ".")
+    )
     text.fill(line)
     s.pause(0.5)
     prefix = f"{demo.base}/api/v2/projects/{demo.edit_copy}"
@@ -587,8 +591,98 @@ def act_cut(s: Session, demo: Demo) -> None:
             s.pause(0.9)
 
 
+def act_product(s: Session, demo: Demo) -> None:
+    page = s.page
+    form = (
+        page.locator("details")
+        .filter(has_text=re.compile("用商品资料创建广告|Create an ad from product details"))
+        .first
+    )
+    s.click_required(form.locator("summary"))
+    fields = form.locator("input,textarea")
+    values = (
+        ("儿童轻暖羽绒服 K01", "110 / 120 / 130 / 140", "清晨上学，户外活动，轻便好穿")
+        if demo.lang == "zh"
+        else ("Kids Down Jacket K01", "110 / 120 / 130 / 140", "Lightweight for school and outdoor play")
+    )
+    for i, value in enumerate(values):
+        s.click_required(fields.nth(i))
+        page.keyboard.type(value, delay=30)
+    s.hover(form.locator("select"), 0.5)
+    s.click_required(form.get_by_text(re.compile("^填入视频诉求$|^Fill video brief$")))
+    s.hover(page.locator("#subject"), 1)
+
+
+def workspace_tab(s: Session, index: int) -> None:
+    s.click_required(s.page.locator(".ws-tabs button").nth(index))
+
+
+def act_projects(s: Session, demo: Demo) -> None:
+    workspace_tab(s, 0)
+    search = s.page.locator('main input[type="search"]').first
+    s.click_required(search)
+    s.page.keyboard.type("羽绒" if demo.lang == "zh" else "jacket", delay=170)
+    s.pause(1)
+    search.fill("")
+
+
+def act_jobs(s: Session, demo: Demo) -> None:
+    events = s.page.get_by_text(re.compile("^执行记录$|^Events$")).first
+    s.click_required(events)
+    s.pause(1)
+    s.scroll(285)
+    s.pause(1.5)
+    s.scroll(-285)
+
+
+def act_assets(s: Session, demo: Demo) -> None:
+    workspace_tab(s, 2)
+    kind = s.page.get_by_label(re.compile("素材类型|Media kind"))
+    s.hover(kind, 0.4)
+    kind.select_option("image")
+    s.pause(1)
+    s.scroll(410)
+
+
+def act_costs(s: Session, demo: Demo) -> None:
+    workspace_tab(s, 3)
+    s.pause(1)
+    s.scroll(310)
+    s.pause(1.2)
+    s.scroll(-310)
+
+
+def act_diagnostics(s: Session, demo: Demo) -> None:
+    system = s.page.locator(".ws-tabs").first.get_by_text(re.compile("^系统管理$|^System$"))
+    if system.count():
+        s.click_required(system)
+        s.pause(1.0)
+    s.click_required(s.page.get_by_text(re.compile("^检查环境$|^Check environment$")))
+    report = s.page.locator("a[download='shotwright-diagnostics.json']")
+    report.wait_for(timeout=15000)
+    s.hover(report, 1)
+    with s.page.expect_download() as result:
+        s.click_required(report)
+    if result.value.failure():
+        raise RuntimeError("诊断报告下载失败")
+    s.pause(1)
+
+
+def act_sample(s: Session, demo: Demo) -> None:
+    s.click_required(s.page.locator(".project-sample"))
+    s.page.locator(".editor-steps").wait_for(timeout=30000)
+    s.pause(1)
+
+
 ACTIONS: dict[str, tuple[str, Callable[[Session, Demo], None]]] = {
     # 动作名 → （起始页面，动作）。起始页面里的 {project}/{copy} 换成项目 id，#step=N 是编辑器步骤。
+    "product": ("#/", act_product),
+    "projects": ("#/workspace", act_projects),
+    "jobs": ("#/workspace", act_jobs),
+    "assets": ("#/workspace", act_assets),
+    "costs": ("#/workspace", act_costs),
+    "diagnostics": ("#/workspace", act_diagnostics),
+    "sample": ("#/", act_sample),
     "idea": ("#/", act_idea),
     "script": ("#/", act_script),
     "board": ("#/p/{project}#step=2", act_board),

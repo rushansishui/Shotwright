@@ -161,11 +161,13 @@ def write_chapters(path: Path, shots, timings: list[dict], ids: list[str], lang:
     starts = {item["shot_id"]: item["start"] for item in timings}
     lines = [("00:00", "开场" if lang == "zh" else "Intro")]
     for item, shot_id in zip(shots, ids, strict=True):
-        if item.action == "chapter" and shot_id in starts:
+        if item.action in {"chapter", "product", "projects", "diagnostics", "sample"} and shot_id in starts:
             seconds = int(starts[shot_id])
-            lines.append((f"{seconds // 60:02d}:{seconds % 60:02d}", item.card.partition("|")[2]))
+            lines.append(
+                (f"{seconds // 60:02d}:{seconds % 60:02d}", item.card.partition("|")[2] or item.title)
+            )
     outro = next((sid for item, sid in zip(shots, ids, strict=True) if item.action == "outro"), None)
-    if outro in starts:
+    if outro in starts and not any(item.action == "sample" for item in shots):
         seconds = int(starts[outro])
         lines.append((f"{seconds // 60:02d}:{seconds % 60:02d}", "下载与开源" if lang == "zh" else "Get it"))
     path.write_text("\n".join(f"{stamp} {name}" for stamp, name in lines) + "\n", encoding="utf-8")
@@ -249,7 +251,12 @@ def start_server(storage: Path) -> tuple[subprocess.Popen, str]:
         text += f"proxy = {json.dumps(settings.proxy, ensure_ascii=False)}\n"
     config.write_text(text, encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("SHOTWRIGHT_")}
-    env.update(SHOTWRIGHT_STORAGE=str(storage), PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    env.update(
+        SHOTWRIGHT_DATABASE_MODE="on",
+        SHOTWRIGHT_STORAGE=str(storage),
+        PYTHONIOENCODING="utf-8",
+        PYTHONUNBUFFERED="1",
+    )
     server_log = storage.parent / "server.log"
     with server_log.open("w", encoding="utf-8") as log_file:
         proc = subprocess.Popen(
@@ -512,7 +519,7 @@ def main() -> int:
 
         # 3. 先出一版纯色草稿，拿到每个镜头的配音时长
         log("生成配音、量每个镜头的时长…")
-        render = api.render(pid, "draft")
+        render = api.render(pid, "draft", timeout=1800)
         seconds = {}
         for timing in render["timings"]:
             shot_id = timing["shot_id"]
@@ -575,7 +582,7 @@ def main() -> int:
 
         # 5. 成片
         log("渲染成片…")
-        render = api.render(pid, options.quality)
+        render = api.render(pid, options.quality, timeout=3600)
         final = storage / pid / "renders" / render["render_id"] / render["video"]
         target = work / f"promo-{options.edition}-{options.lang}.mp4"
         partial = target.with_suffix(".tmp")

@@ -64,3 +64,23 @@ def test_promo_grid_accepts_mixed_aspect_ratios(tmp_path, monkeypatch, vertical,
     )
     info = probe(result)
     assert (info.width, info.height) == size
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_long_promo_records_workspace_and_exports_chapters(tmp_path, lang):
+    from scripts.promo.make_promo import EDITIONS, write_chapters
+    from scripts.promo.recorder import ACTIONS
+
+    shots = EDITIONS["long"][lang]
+    actions = [shot.action for shot in shots if shot.kind == "record"]
+    assert set(actions) <= ACTIONS.keys()
+    assert actions.index("idea") < actions.index("product") < actions.index("script")
+    assert actions[-6:] == ["projects", "jobs", "assets", "costs", "diagnostics", "sample"]
+    ids = [str(i) for i in range(len(shots))]
+    timings = [{"shot_id": sid, "start": i * 12.0} for i, sid in enumerate(ids)]
+    path = tmp_path / "chapters.txt"
+    write_chapters(path, shots, timings, ids, lang)
+    chapters = path.read_text(encoding="utf-8").splitlines()
+    assert chapters[0].startswith("00:00 ")
+    assert chapters[-2].endswith(shots[-3].title)
+    assert chapters[-1].endswith(shots[-2].title)
