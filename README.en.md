@@ -269,6 +269,8 @@ These documents are currently in Chinese.
 - [Creation and editing features](docs/FEATURES.en.md)
 - [Contributing](CONTRIBUTING.md): setup, tests, change rules
 - [Roadmap](docs/ROADMAP.md)
+- [Planned PC CPU / PC GPU / cloud deployments (product strategy, Chinese)](docs/PRODUCT_STRATEGY.md)
+- [Adaptive Compute and local model development plan (Chinese)](docs/ADAPTIVE_COMPUTE_PLAN.md)
 - [Porting notes from MoneyPrinterTurbo](docs/PORTING.md)
 - [Adding a provider](docs/PROVIDERS.md)
 

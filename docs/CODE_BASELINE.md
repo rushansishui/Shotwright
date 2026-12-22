@@ -1,5 +1,13 @@
 # Shotwright 代码基线
 
+## V2.0 规划静态基线（2026-12-22）
+
+本次固定 GitHub main HEAD `45b6fa6a80cc3fcc6f840c8bc014e75f8c8de0d6`（2026-12-18 合并），`pyproject.toml` 声明 v1.0.2。只读核对远端仓库目录、Provider、商品/变体服务、配置及版本文档，未运行代码或真实模型。当前已有 Ollama 本地 LLM 适配、本地 faster-whisper ASR、FFmpeg 编译、SKU/母版、静态商品层、变体 aspect 和可选批次幂等、SQLite 工作区及已受理视频恢复。统一按任务的硬件调度、严格离线总策略、本地图像/视频生成及离线 TTS 仍为新增验证范围。详见 [算力适配计划](ADAPTIVE_COMPUTE_PLAN.md) 和 [差距矩阵](GAP_ANALYSIS.md)。
+
+以下为原 2026-12-08 工作区的历史基线及当时测试记录，保留原始证据，不代表 v1.0.2 的最新实跑结果。
+
+## 2026-12-08 历史记录
+
 2026-12-08 本地分支 `main`，HEAD `8cae8e1d26e24861096d5a1eae529656f83ea90d`，与本地记录的 `origin/main` 一致。未 fetch，远程当前状态未核实。HEAD 无直接标签。Python 和 Web 声明版本均为 0.5.1。仓库根目录、两级父目录及仓库文件扫描未发现 AGENTS.md。开发约定依据 CONTRIBUTING.md、ARCHITECTURE.md、PROVIDERS.md、pyproject.toml 及 CI。
 
 开始时的已修改文件为 README.md、README.en.md、docs/ROADMAP.md、examples/n8n/README.md、shotwright/api/routes/projects.py、shotwright/cli.py、shotwright/services/duplicate.py。未跟踪文件或目录为 CHANGELOG.md、docs/OPC.md、examples/n8n/shotwright-ad-variants.json、examples/opc/、shotwright/services/ad_variants.py、tests/test_ad_variants.py。以下以该工作区为基线，含广告变体原型；已提交能力可通过相对 HEAD 的差异识别。

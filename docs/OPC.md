@@ -1,5 +1,7 @@
 # Shotwright OPC 商业化实施方案
 
+> V2.0（2026-12-22）：本文的 0.5.1 基线、API 原型介绍及测试数字保留作历史记录。当前产品规划已扩展为 PC CPU / PC GPU / 云端部署，见 [产品战略](PRODUCT_STRATEGY.md)、[算力计划](ADAPTIVE_COMPUTE_PLAN.md) 和 [现行路线图](ROADMAP.md)。最新 SKU 母版、变体 aspect 和批次 Idempotency-Key 使用方式见 [当前演示](../examples/opc/README.md)，不能将下面旧接口限制当作最新状态。
+
 ## 需求与代码基线
 
 2026-12-08 检查本地 main，初始提交 c16d5d4，工作区干净。获取 origin/main 后快进至 8cae8e1，文件内容一致。基线版本为 0.5.1。

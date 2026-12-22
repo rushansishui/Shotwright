@@ -269,6 +269,8 @@ AI 视频（Seedance）和 AI 图片（Seedream）与豆包同属火山方舟，
 - [创作与剪辑功能](docs/FEATURES.md)（含边界情况）
 - [参与开发](CONTRIBUTING.md)：环境、测试、改动规范
 - [路线图](docs/ROADMAP.md)
+- [产品规划：PC CPU / PC GPU / 云端部署（待开发）](docs/PRODUCT_STRATEGY.md)
+- [自适应算力与本地模型研发计划](docs/ADAPTIVE_COMPUTE_PLAN.md)
 - [参考 MoneyPrinterTurbo 的移植清单](docs/PORTING.md)
 - [如何新增一个 Provider](docs/PROVIDERS.md)
 
