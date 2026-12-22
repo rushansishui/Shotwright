@@ -2,6 +2,8 @@
 
 以新增一个素材库为例，其他类别（`llm`、`tts`、`stock`、`video_gen`、`image_gen`、`music`、`asr`）步骤相同，只是实现的协议不同（见 `shotwright/providers/base.py`）。
 
+以下是现有内置 Provider 的开发流程。未来第三方/商业扩展通过公开且版本化的可选契约接入，详见 [开放核心及商业化边界](OPEN_CORE_PLAN.md#5-扩展契约与适配架构)。目前没有已发布的独立插件 SDK；先保持现有注册表、协议及安全/费用约束，不硬编码私有模块。
+
 ## 1. 新建文件
 
 `shotwright/providers/stock/pixabay.py`：

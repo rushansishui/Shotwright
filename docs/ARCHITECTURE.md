@@ -1,6 +1,6 @@
 # Shotwright 架构说明
 
-> 产品 V2.0 新增的三种部署形态与 Adaptive Compute Engine 属于未来设计，见 [自适应算力研发规划](ADAPTIVE_COMPUTE_PLAN.md)。以下描述既有工程架构，未实现计划不得当作现有接口。
+> 产品 V2.0 新增的三种部署形态与 Adaptive Compute Engine 属于未来设计，见 [自适应算力研发规划](ADAPTIVE_COMPUTE_PLAN.md)。未来的公共 MIT 核心 + 可选独立专业扩展架构、版本化插件及离线权益边界见 [开放核心及商业化边界](OPEN_CORE_PLAN.md)。核心不得依赖私有扩展，三种部署形态仍共用核心。以下描述既有工程架构，未实现计划不得当作现有接口。
 
 Shotwright 以**镜头（Shot）**为基本单位：一个视频是一个项目（Project），项目由有序的镜头组成，每个镜头引用素材（Asset）。渲染按镜头增量进行，改一个镜头只重做这个镜头和最后的拼接导出。
 
