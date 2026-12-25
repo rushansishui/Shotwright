@@ -366,6 +366,8 @@ export interface MaterialNote {
   name?: string;
   note?: string;
   asset_id?: string;
+  /** 看图模型对素材内容的说明，用户可修改；会交给诉求、脚本和分镜。 */
+  analysis?: string;
 }
 
 /** 读音纠正：配音时把 word 换成读音相同的 say，字幕仍显示 word。 */
@@ -386,6 +388,14 @@ export interface Project {
   /** 生成分镜时用的脚本，每段一个镜头（创作记录，之后改镜头文案不影响）。 */
   script?: string[];
   video_type?: VideoType | null;
+  /** 商品广告母版的受保护镜头和 SKU 快照；普通项目没有。 */
+  product_ad?: {
+    sku: string;
+    sku_revision: string;
+    rights: string;
+    template: string;
+    sources: Record<string, { asset_id: string; sha256: string }>;
+  } | null;
   look?: Look;
   /** 标题：常驻大标题、片头标题卡、镜头小标题样式。 */
   titles?: TitleSettings;
@@ -421,6 +431,9 @@ export interface Project {
   /** 导出响度（LUFS）；null 表示不处理。 */
   loudness?: number | null;
   references: ReferenceAsset[];
+  /** 用户确认过的完整提示词指纹；提示词相关设置变化后失效。 */
+  prompt_confirmed?: string;
+  prompt_confirmed_at?: number | null;
   shots: Shot[];
   assets: Record<string, Asset>;
   /** 累计收费生成的参考费用（元）。 */
@@ -487,6 +500,13 @@ export interface PromptPreview {
   /** 上一次真正提交给模型的提示词（生成成功后才有）。 */
   last_sent: string;
   last_sent_asset: string | null;
+}
+
+/** 提示词确认状态：hash 与当前提示词输入一致时 confirmed 为真。 */
+export interface PromptReview {
+  hash: string;
+  confirmed: boolean;
+  reviewed_at: number | null;
 }
 
 /** 一条补救建议（见后端 services/remedy.py）：优先试不花钱的。 */
@@ -561,6 +581,18 @@ export interface SettingsData {
   config_path: string;
   editable: boolean;
   proxy: string;
+  vision_provider: string;
+  local_only_analysis: boolean;
+  material_analysis_transcribe: boolean;
+  vision_status: {
+    provider: string;
+    provider_name: string;
+    vision_model: string;
+    configured: boolean;
+    local: boolean;
+    local_only: boolean;
+    reason: string;
+  };
   defaults: Record<string, string>;
   providers: Record<string, Record<string, { configured: boolean; fields: Record<string, { set: boolean; value: string }> }>>;
 }
@@ -623,6 +655,13 @@ export interface BgmCandidate {
 export interface BgmSearchResult {
   query: string;
   candidates: BgmCandidate[];
+}
+
+/** 渲染完成后的建议：只生成候选，标题和 BGM 都要用户点击后才会应用。 */
+export interface PostProductionSuggestions {
+  titles: { headlines: string[]; intro_subtitle: string } | null;
+  bgm: BgmSearchResult | null;
+  errors: { titles?: string; bgm?: string };
 }
 
 export interface CostEstimateItem {

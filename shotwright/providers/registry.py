@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 _BUILTIN_MODULES = (
     "shotwright.providers.llm.openai_compat",
     "shotwright.providers.tts.edge",
+    "shotwright.providers.tts.windows_sapi",
     "shotwright.providers.tts.silent",
     "shotwright.providers.tts.azure",
     "shotwright.providers.tts.siliconflow",

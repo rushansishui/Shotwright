@@ -48,14 +48,20 @@ def _is_header(line: str) -> bool:
 _VALUE = r'("(?:[^"\\]|\\.)*"|\'[^\']*\'|[^#\s][^#]*?)'
 
 
-def _set_in_lines(lines: list[str], table: list[str], key: str, value: str | None) -> list[str]:
+def _toml_value(value: str | bool) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return toml_string(value)
+
+
+def _set_in_lines(lines: list[str], table: list[str], key: str, value: str | bool | None) -> list[str]:
     header = _header(table)
     start = next((i for i, line in enumerate(lines) if header.match(line)), None)
     if start is None:
         if value is None:
             return lines
         tail = [] if not lines or not lines[-1].strip() else [""]
-        return [*lines, *tail, f"[{'.'.join(table)}]", f"{key} = {toml_string(value)}"]
+        return [*lines, *tail, f"[{'.'.join(table)}]", f"{key} = {_toml_value(value)}"]
     end = next((i for i in range(start + 1, len(lines)) if _is_header(lines[i])), len(lines))
     active = re.compile(rf"^(\s*){re.escape(key)}\s*=\s*{_VALUE}\s*(#.*)?$")
     commented = re.compile(rf"^(\s*)#\s*{re.escape(key)}\s*=\s*{_VALUE}?\s*(#.*)?$")
@@ -66,7 +72,7 @@ def _set_in_lines(lines: list[str], table: list[str], key: str, value: str | Non
                 return lines[:i] + lines[i + 1 :]
             comment = f"   {match.group(3).strip()}" if match.group(3) else ""
             lines = list(lines)
-            lines[i] = f"{match.group(1)}{key} = {toml_string(value)}{comment}"
+            lines[i] = f"{match.group(1)}{key} = {_toml_value(value)}{comment}"
             return lines
     if value is None:
         return lines
@@ -75,9 +81,9 @@ def _set_in_lines(lines: list[str], table: list[str], key: str, value: str | Non
         if match:
             comment = f"   {match.group(3).strip()}" if match.group(3) else ""
             lines = list(lines)
-            lines[i] = f"{match.group(1)}{key} = {toml_string(value)}{comment}"
+            lines[i] = f"{match.group(1)}{key} = {_toml_value(value)}{comment}"
             return lines
-    return [*lines[: start + 1], f"{key} = {toml_string(value)}", *lines[start + 1 :]]
+    return [*lines[: start + 1], f"{key} = {_toml_value(value)}", *lines[start + 1 :]]
 
 
 def _lookup(data: dict, table: list[str]) -> dict:
@@ -87,7 +93,7 @@ def _lookup(data: dict, table: list[str]) -> dict:
     return node if isinstance(node, dict) else {}
 
 
-def update(path: Path, table: list[str], values: dict[str, str | None]) -> None:
+def update(path: Path, table: list[str], values: dict[str, str | bool | None]) -> None:
     """把 ``values`` 写进 ``[table]`` 小节：字符串设置，``None`` 删除这一项。
 
     文件不存在时新建。改完解析不通过或值不对时抛 ``ValueError``，原文件不变。

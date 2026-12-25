@@ -46,6 +46,7 @@ class Material:
     name: str = ""
     note: str = ""
     asset_id: str | None = None
+    analysis: str = ""
 
     def describe(self, code: str) -> str:
         parts = [code, KIND_NAMES.get(self.kind, self.kind), ROLE_NAMES.get(self.role, self.role)]
@@ -53,6 +54,8 @@ class Material:
             parts.append(f"文件名 {self.name[:60]}")
         if self.note.strip():
             parts.append(f"说明：{self.note.strip()[:200]}")
+        if self.analysis.strip():
+            parts.append(f"画面分析：{self.analysis.strip()[:800]}")
         return "，".join(parts)
 
 

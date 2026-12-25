@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
+from urllib.request import getproxies, proxy_bypass
 
 from shotwright.core.languages import LANGUAGES
 from shotwright.media.ffmpeg import MediaError, probe
@@ -27,7 +28,13 @@ def _percent(value: float) -> str:
 
 class EdgeTTS:
     def __init__(self, settings: dict[str, str]):
-        self.proxy = settings.get("proxy") or None
+        self.proxy = (settings.get("proxy") or "").strip() or None
+        # Edge 使用 WSS，Windows 系统代理通常只提供 HTTPS 配置。
+        if not self.proxy and not proxy_bypass("speech.platform.bing.com"):
+            proxies = getproxies()
+            proxy = proxies.get("wss") or proxies.get("https")
+            if proxy and proxy.lower().startswith(("http://", "https://")):
+                self.proxy = proxy
         self.timeout = float(settings.get("timeout", "60"))
         # Edge 是免费的公共服务，偶尔连接超时或断流：失败后隔几秒再试，几次都失败才报错。
         self.retries = max(0, int(settings.get("retries", "3") or 0))

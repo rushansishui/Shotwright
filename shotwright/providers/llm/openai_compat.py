@@ -310,6 +310,7 @@ registry.register(
             ConfigField("vision_model", "看图模型", help=VISION_HELP),
         ),
         free=True,
+        offline=True,
         docs_url="https://ollama.com/download",
     ),
     OpenAICompatibleLLM,

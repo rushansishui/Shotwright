@@ -217,7 +217,13 @@ def submit(
 def result(projects: list[Project]) -> dict:
     return {
         "variants": [
-            {"id": project.id, "title": project.title, "language": project.language, "budget": project.budget}
+            {
+                "id": project.id,
+                "title": project.title,
+                "language": project.language,
+                "aspect": project.canvas.aspect,
+                "budget": project.budget,
+            }
             for project in projects
         ]
     }

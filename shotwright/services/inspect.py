@@ -39,8 +39,12 @@ PROMPT = """你是视频质检员。第 1 到第 {refs} 张图是参考图（{re
 
 def vision_llm(settings: Settings):
     """配置了看图模型时返回大模型实例，否则返回 None。"""
+    from shotwright.services.local_runtime import vision_block_reason, vision_provider_id
+
+    if vision_block_reason(settings) is not None:
+        return None
     try:
-        llm = registry.create("llm", None, settings)
+        llm = registry.create("llm", vision_provider_id(settings) or None, settings)
     except (ProviderError, ValueError, KeyError):
         return None
     if not getattr(llm, "vision_model", "") or not hasattr(llm, "see"):
@@ -285,7 +289,12 @@ def describe_subject(settings: Settings, store: ProjectStore, project: Project, 
         raise ProviderError("这个主体还没有参考图，先上传图片")
     llm = vision_llm(settings)
     if llm is None:
-        raise ProviderError("没有配置看图模型：在设置里给大模型填上 vision_model（例如豆包的视觉模型）后再试")
+        from shotwright.services.local_runtime import vision_block_reason
+
+        raise ProviderError(
+            vision_block_reason(settings)
+            or "没有配置看图模型：在设置里给大模型填上 vision_model（例如豆包的视觉模型）后再试"
+        )
     labels = [subject.image_labels.get(image, "") for image in images]
     variants = ""
     if len(images) > 1:

@@ -298,6 +298,8 @@ class MaterialNote(_Body):
     name: str = Field("", max_length=200)
     note: str = Field("", max_length=300)
     asset_id: str | None = None
+    analysis: str = Field("", max_length=800)
+    """看图模型对素材内容的说明，用户可修改；随素材说明交给诉求、脚本和分镜。"""
 
 
 class NormalizeBrief(_Body):
@@ -372,8 +374,14 @@ class DefaultProvider(_Body):
 
 
 class AppSettings(_Body):
-    proxy: str = Field("", max_length=300)
-    """访问外网用的代理，例如 http://127.0.0.1:7890；空字符串表示不用代理。"""
+    proxy: str | None = Field(None, max_length=300)
+    """访问外网用的代理，例如 http://127.0.0.1:7890；空字符串清除，不传则保持原设置。"""
+    vision_provider: str | None = Field(None, max_length=40)
+    """图片/视频分析专用 Provider；空字符串跟随默认文字模型，不传则保持原设置。"""
+    local_only_analysis: bool | None = None
+    """只允许本机/内网 Provider 分析图片/视频；不传则保持原设置。"""
+    material_analysis_transcribe: bool | None = None
+    """分析视频时是否同时做口播转写；不传则保持原设置。"""
 
 
 class TranscribeRequest(_Body):

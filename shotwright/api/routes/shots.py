@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException
@@ -11,7 +12,7 @@ from shotwright.api.context import ApiContext
 from shotwright.api.schemas import AddShot, Precheck, ReorderShots, SplitShot, UpdateShot
 from shotwright.core.models import Project, Shot, ShotVisual
 from shotwright.pipeline.shots import MAX_SEQUENCE
-from shotwright.services import editing, precheck, remedy, visuals
+from shotwright.services import editing, precheck, prompting, remedy, visuals
 
 
 def _clean_skips(skips: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -25,6 +26,16 @@ def _clean_skips(skips: list[tuple[float, float]]) -> list[tuple[float, float]]:
         else:
             result.append([a, b])
     return [(round(a, 3), round(b, 3)) for a, b in result]
+
+
+def _prompt_review(project: Project) -> dict:
+    fingerprint = prompting.review_fingerprint(project)
+    confirmed = bool(project.prompt_confirmed) and project.prompt_confirmed == fingerprint
+    return {
+        "hash": fingerprint,
+        "confirmed": confirmed,
+        "reviewed_at": project.prompt_confirmed_at,
+    }
 
 
 def register(api: APIRouter, ctx: ApiContext) -> None:
@@ -100,8 +111,22 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         """
         project = store.load(_id(project_id))
         return {
-            "shots": [visuals.prompt_preview(store, ctx.settings, project, shot) for shot in project.shots]
+            "shots": [visuals.prompt_preview(store, ctx.settings, project, shot) for shot in project.shots],
+            "review": _prompt_review(project),
         }
+
+    @api.post("/projects/{project_id}/prompts/confirm")
+    def confirm_prompts(project_id: str):
+        """确认当前完整提示词；之后改动提示词相关字段会让确认失效。"""
+
+        def change(latest: Project) -> None:
+            if not latest.shots:
+                raise ValueError("项目里还没有镜头")
+            latest.prompt_confirmed = prompting.review_fingerprint(latest)
+            latest.prompt_confirmed_at = time.time()
+
+        project = _mutate(project_id, change)
+        return _prompt_review(project)
 
     @api.get("/projects/{project_id}/shots/{shot_id}/prompt")
     def shot_prompt(project_id: str, shot_id: str):

@@ -132,8 +132,10 @@ def build_pack(
     subtitles: Path | None,
     pack: PublishPack,
     target: Path,
+    cost: Path | None = None,
+    manifest: dict | None = None,
 ) -> Path:
-    """把成片、封面、字幕和 publish.json 打包成 zip。封面从成片中间偏后取一帧。"""
+    """把成片、封面、字幕、发布信息和可选交付凭证打包成 zip。"""
     from shotwright.media.ffmpeg import MediaError, extract_frame
 
     target = Path(target)
@@ -154,12 +156,18 @@ def build_pack(
                 archive.write(cover, "cover.jpg")
             if subtitles is not None and subtitles.is_file():
                 archive.write(subtitles, "subtitles.srt")
-            archive.writestr(
-                "publish.json",
-                json.dumps(pack.to_dict(), ensure_ascii=False, indent=2),
-            )
+            if cost is not None and cost.is_file():
+                archive.write(cost, "cost.json")
+            if manifest is not None:
+                write_json_member(archive, "delivery.json", manifest)
+            write_json_member(archive, "publish.json", pack.to_dict())
             archive.writestr("README.txt", _readme(pack))
     return target
+
+
+def write_json_member(archive: zipfile.ZipFile, name: str, payload: dict) -> None:
+    """Write one pretty-printed JSON member to a publish archive."""
+    archive.writestr(name, json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 def _readme(pack: PublishPack) -> str:
@@ -169,6 +177,7 @@ def _readme(pack: PublishPack) -> str:
         "cover.jpg      封面，从成片中间偏后截的一帧，可以在平台上再换。\n"
         "subtitles.srt  字幕，平台支持上传字幕时用。\n"
         "publish.json   标题、简介、话题标签，方便复制到平台或交给工具。\n\n"
+        "如包含 cost.json / delivery.json，分别为制作成本回执和交付溯源清单。\n\n"
         f"平台：{platforms.platform(pack.platform).name}\n"
         f"标题：{pack.title}\n"
         f"话题：{' '.join('#' + tag for tag in pack.tags)}\n"
@@ -180,7 +189,7 @@ def pack_name(pack: PublishPack) -> str:
     return f"{safe_name(pack.title or 'shotwright')}-shortwright.zip"
 
 
-__all__ = ["PublishPack", "build_pack", "pack_name", "plan_pack"]
+__all__ = ["PublishPack", "build_pack", "pack_name", "plan_pack", "write_json_member"]
 
 
 def latest_render(store: ProjectStore, project_id: str) -> dict | None:

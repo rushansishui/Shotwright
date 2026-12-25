@@ -27,6 +27,7 @@ export function Home() {
   const [lines, setLines] = useState<string[]>(initial.lines ?? []);
   const [videoType, setVideoType] = useState<VideoType>(initial.videoType ?? "product_ad");
   const [materials, setMaterials] = useState<PendingMaterial[]>([]);
+  const [analyzing, setAnalyzing] = useState(false);
   /** 诉求检查发现问题时先提示；用户点「仍然继续」后才往下走。 */
   const [warned, setWarned] = useState<"script" | "board" | null>(null);
   const [aspect, setAspect] = useState<Aspect>(initial.aspect ?? "9:16");
@@ -76,7 +77,45 @@ export function Home() {
   const issues = checkBrief(subject, videoType);
   const cleanLines = lines.map((line) => line.trim()).filter(Boolean);
   const scriptSeconds = Math.round(cleanLines.reduce((sum, line) => sum + speakSeconds(line), 0));
-  const notes = materials.map((item) => ({ kind: item.kind, role: item.role, name: item.file.name, note: item.note }));
+  const materialNotes = (items: PendingMaterial[]) =>
+    items.map((item) => ({
+      kind: item.kind,
+      role: item.role,
+      name: item.file.name,
+      note: item.note,
+      analysis: item.analysis,
+    }));
+
+  /** 诉求、脚本和分镜之前先读图/视频画面；没有看图模型或识别失败时退回文件说明，不阻断原流程。 */
+  async function ensureMaterialAnalysis(items: PendingMaterial[]): Promise<PendingMaterial[]> {
+    const pending = items.filter((item) => item.kind !== "audio" && !item.analysis.trim());
+    if (!pending.length) return items;
+    try {
+      const result = await api.analyzeMaterials(
+        pending.map((item) => item.file),
+        language,
+      );
+      const byKey = new Map<string, { ok: boolean; summary?: string; error?: string }>();
+      result.items.forEach((entry, index) => {
+        const item = pending[index];
+        if (item) byKey.set(item.key, entry);
+      });
+      const errors: string[] = [];
+      const next = items.map((item) => {
+        const entry = byKey.get(item.key);
+        if (!entry) return item;
+        if (entry.ok && entry.summary) return { ...item, analysis: entry.summary };
+        errors.push(`${item.file.name}：${entry.error || t("materials.analyzeFailed")}`);
+        return item;
+      });
+      if (errors.length) setError(t("flow.materialAnalyzeFailed", { error: errors.join("；") }));
+      setMaterials(next);
+      return next;
+    } catch (exc) {
+      setError(t("flow.materialAnalyzeFailed", { error: (exc as Error).message }));
+      return items;
+    }
+  }
 
   function useTemplate() {
     if (subject.trim() && !window.confirm(t("home.templateReplace"))) return;
@@ -112,6 +151,7 @@ export function Home() {
           // 判断失败就用当前的设置继续，不打断流程。
         }
       }
+      const prepared = await ensureMaterialAnalysis(materials);
       const result = await api.normalizeBrief({
         idea: idea.trim() || subject.trim(),
         current_brief: subject.trim() || undefined,
@@ -120,7 +160,7 @@ export function Home() {
         language,
         aspect: ratio,
         duration: seconds,
-        materials: notes,
+        materials: materialNotes(prepared),
       });
       if (latestInput.current.subject !== subject || latestInput.current.idea !== idea) {
         setError(t("flow.briefEditedDuringUpdate"));
@@ -147,7 +187,15 @@ export function Home() {
     setBusy("script");
     setError("");
     try {
-      const result = await api.writeScript({ brief: subject.trim(), video_type: videoType, language, aspect, duration, materials: notes });
+      const prepared = await ensureMaterialAnalysis(materials);
+      const result = await api.writeScript({
+        brief: subject.trim(),
+        video_type: videoType,
+        language,
+        aspect,
+        duration,
+        materials: materialNotes(prepared),
+      });
       setScriptSource(scriptKey);
       setLines(result.lines);
       setTitle(result.title);
@@ -168,6 +216,7 @@ export function Home() {
     }
     setBusy("create");
     setError("");
+    const preparedMaterials = await ensureMaterialAnalysis(materials);
     let projectId: string | null = null;
     try {
       const project = await api.createProject({
@@ -179,7 +228,7 @@ export function Home() {
         duration,
       });
       projectId = project.id;
-      const uploaded = await uploadMaterials(project.id);
+      const uploaded = await uploadMaterials(project.id, preparedMaterials);
       setProgress(t("flow.writingBoard"));
       await api.storyboard(project.id, {
         subject: subject.trim(),
@@ -199,12 +248,19 @@ export function Home() {
     }
   }
 
-  async function uploadMaterials(projectId: string) {
+  async function uploadMaterials(projectId: string, items: PendingMaterial[]) {
     const uploaded = [];
-    for (const [index, item] of materials.entries()) {
-      setProgress(t("flow.uploading", { n: index + 1, total: materials.length }));
-      const asset = await api.upload(projectId, item.file, item.kind === "audio");
-      uploaded.push({ kind: item.kind, role: item.role, name: item.file.name, note: item.note, asset_id: asset.id });
+    for (const [index, item] of items.entries()) {
+      setProgress(t("flow.uploading", { n: index + 1, total: items.length }));
+      const asset = await api.upload(projectId, item.file, item.kind === "audio", item.analysis);
+      uploaded.push({
+        kind: item.kind,
+        role: item.role,
+        name: item.file.name,
+        note: item.note,
+        analysis: item.analysis,
+        asset_id: asset.id,
+      });
     }
     return uploaded;
   }
@@ -241,7 +297,7 @@ export function Home() {
     { n: 3, label: "flow.step3" },
   ];
   const reachable = (n: Step) => n === 1 || (n === 2 && (subject.trim() || step >= 2)) || (n === 3 && lines.length > 0);
-  const working = busy !== null;
+  const working = busy !== null || analyzing;
 
   /** 视频设置：类型、语言、比例、时长。默认收起，用户开箱只有一个输入框；改过就按用户选的来。 */
   const settings = (
@@ -387,7 +443,7 @@ export function Home() {
 
         {step === 1 && (
           <div className="flow-body">
-            <ProductBrief disabled={working} onApply={(brief) => {
+            <ProductBrief hidden={videoType !== "product_ad"} disabled={working} onApply={(brief) => {
               if ((subject.trim() || idea.trim()) && !window.confirm(t("home.productBriefReplace"))) return false;
               setBriefSettings(JSON.stringify(["product_ad", aspect, duration, language]));
               setSubject(brief);
@@ -413,7 +469,7 @@ export function Home() {
                 onChange={(e) => setIdea(e.target.value)}
               />
             </div>
-            <MaterialsPicker items={materials} onChange={setMaterials} videoType={videoType} disabled={working} />
+            <MaterialsPicker analyzing={analyzing} setAnalyzing={setAnalyzing} items={materials} onChange={setMaterials} videoType={videoType} disabled={working} />
             {error && <p className="hint error">{error}</p>}
             <div className="flow-actions">
               {llmReady || !providers ? (

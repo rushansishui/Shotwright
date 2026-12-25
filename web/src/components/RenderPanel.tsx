@@ -7,6 +7,7 @@ import type { MessageKey } from "../messages";
 import { subtitleMargin } from "../types";
 import { textCss, useFontReady, useFonts, weightFile } from "../textStyle";
 import { highlightKeywords } from "./editor/KeywordField";
+import { PostProductionSuggestions } from "./PostProductionSuggestions";
 import type { TextStyle } from "../types";
 import type { CheckIssue, CostEstimate, Job, PlatformInfo, PrecheckRisk, Project, RenderResult, SpendMetrics } from "../types";
 import { riskText } from "../risks";
@@ -547,6 +548,11 @@ export function RenderPanel(props: {
               {w}
             </p>
           ))}
+          <PostProductionSuggestions
+            project={project}
+            renderId={result.render_id}
+            onChanged={props.onRendered}
+          />
         </section>
       )}
 

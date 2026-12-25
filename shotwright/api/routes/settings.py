@@ -12,6 +12,7 @@ from shotwright.api.schemas import AppSettings, DefaultProvider, ProviderValues
 from shotwright.config import PROVIDER_KINDS
 from shotwright.providers import registry
 from shotwright.providers.base import ProviderError
+from shotwright.services.local_runtime import vision_status
 
 
 def register(api: APIRouter, ctx: ApiContext) -> None:
@@ -51,6 +52,10 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             "config_path": str(settings.config_path) if settings.config_path else "",
             "editable": settings.config_path is not None,
             "proxy": settings.proxy or "",
+            "vision_provider": settings.vision_provider,
+            "local_only_analysis": settings.local_only_analysis,
+            "material_analysis_transcribe": settings.material_analysis_transcribe,
+            "vision_status": vision_status(settings),
             "defaults": {kind: settings.default_provider(kind) for kind in PROVIDER_KINDS},
             "providers": result,
         }
@@ -88,14 +93,34 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
 
     @api.put("/settings/app")
     def save_app_settings(body: AppSettings):
-        proxy = body.proxy.strip()
-        if proxy and not proxy.startswith(("http://", "https://", "socks5://", "socks5h://")):
-            raise HTTPException(422, "代理地址要以 http://、https:// 或 socks5:// 开头")
+        values: dict[str, str | bool | None] = {}
+        proxy = settings.proxy
+        if body.proxy is not None:
+            proxy = body.proxy.strip()
+            if proxy and not proxy.startswith(("http://", "https://", "socks5://", "socks5h://")):
+                raise HTTPException(422, "代理地址要以 http://、https:// 或 socks5:// 开头")
+            values["proxy"] = proxy or None
+        vision_provider = settings.vision_provider
+        if body.vision_provider is not None:
+            vision_provider = body.vision_provider.strip()
+            if vision_provider:
+                _spec_or_404("llm", vision_provider)
+            values["vision_provider"] = vision_provider or None
+        if body.local_only_analysis is not None:
+            values["local_only_analysis"] = body.local_only_analysis
+        if body.material_analysis_transcribe is not None:
+            values["material_analysis_transcribe"] = body.material_analysis_transcribe
         try:
-            config_edit.update(_config_path(), ["app"], {"proxy": proxy or None})
+            config_edit.update(_config_path(), ["app"], values)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        settings.proxy = proxy or None
+        if body.proxy is not None:
+            settings.proxy = proxy or None
+        settings.vision_provider = vision_provider
+        if body.local_only_analysis is not None:
+            settings.local_only_analysis = body.local_only_analysis
+        if body.material_analysis_transcribe is not None:
+            settings.material_analysis_transcribe = body.material_analysis_transcribe
         return read_settings()
 
     @api.post("/settings/providers/{kind}/{provider_id}/test")

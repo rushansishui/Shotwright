@@ -41,6 +41,12 @@ class Settings:
     proxy: str | None = None
     defaults: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_PROVIDERS))
     providers: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
+    vision_provider: str = ""
+    """图片/视频分析的 Provider；为空时跟随默认文字模型。"""
+    local_only_analysis: bool = False
+    """开启后禁止把图片/视频素材发给非本机、非内网的 Provider。"""
+    material_analysis_transcribe: bool = False
+    """分析视频时是否同时转写原声口播（需要可用的语音识别 Provider）。"""
     auto_fetch_visuals: bool = True
     """渲染时为没有素材的镜头自动检索一次素材；关闭后直接用纯色画面。"""
     cors_origins: list[str] = field(
@@ -83,6 +89,14 @@ def _positive_int(value, fallback: int) -> int:
     return number if number >= 1 else fallback
 
 
+def _flag(value, fallback: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return fallback
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def load_settings(path: str | Path | None = None) -> Settings:
     candidate = path or os.environ.get("SHOTWRIGHT_CONFIG") or "config.toml"
     data: dict = {}
@@ -108,6 +122,17 @@ def load_settings(path: str | Path | None = None) -> Settings:
     settings.ffmpeg = _resolve_tool("ffmpeg", app.get("ffmpeg"))
     settings.ffprobe = _resolve_tool("ffprobe", app.get("ffprobe"))
     settings.proxy = app.get("proxy") or None
+    settings.vision_provider = (
+        os.environ.get("SHOTWRIGHT_VISION_PROVIDER") or str(app.get("vision_provider") or "")
+    ).strip()
+    settings.local_only_analysis = _flag(
+        os.environ.get("SHOTWRIGHT_LOCAL_ONLY_ANALYSIS", app.get("local_only_analysis")),
+        settings.local_only_analysis,
+    )
+    settings.material_analysis_transcribe = _flag(
+        os.environ.get("SHOTWRIGHT_MATERIAL_ANALYSIS_TRANSCRIBE", app.get("material_analysis_transcribe")),
+        settings.material_analysis_transcribe,
+    )
     settings.auto_fetch_visuals = bool(app.get("auto_fetch_visuals", True))
     if isinstance(app.get("cors_origins"), list):
         settings.cors_origins = [str(item) for item in app["cors_origins"]]

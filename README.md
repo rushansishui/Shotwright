@@ -268,6 +268,7 @@ AI 视频（Seedance）和 AI 图片（Seedream）与豆包同属火山方舟，
 - [渲染基准](BENCHMARK.md)：改一个镜头只重渲一个镜头的实测数据与复现方式
 - [创作与剪辑功能](docs/FEATURES.md)（含边界情况）
 - [参与开发](CONTRIBUTING.md)：环境、测试、改动规范
+- [公共版任务清单](docs/BACKLOG.md)与[验收要求](docs/REQUIREMENTS.md)
 - [路线图](docs/ROADMAP.md)
 - [参考 MoneyPrinterTurbo 的移植清单](docs/PORTING.md)
 - [如何新增一个 Provider](docs/PROVIDERS.md)
@@ -293,5 +294,9 @@ Shotwright 是一个全新编写的项目，部分设计和实现参考了 [Mone
 
 
 ## 商品广告批量生产
+
+在「电商工作台」的「最近的商品母版」中点击「继续」，可查看已保存的批次和变体进度。进度更新暂停时，点击「重新查询」即可获取现有任务的状态，无需再次生成变体。
+
+创作页识别素材期间，素材编辑和下一步操作会暂时锁定。识别结束后可以修改画面说明。成片页获取后期建议不会改动项目，选中标题或片头副标题并确认应用后才会保存。调用 `POST /api/v2/projects/{project_id}/post-production/suggest` 的客户端应从响应中读取候选内容。
 
 从同一商品广告母版派生同语种广告钩子和本地化变体，共用已审核画面，分别编辑、渲染并查询费用。支持 REST、CLI 和 n8n 编排。参见 [端到端演示](examples/opc/README.md) 和 [API 与实施方案](docs/OPC.md)。

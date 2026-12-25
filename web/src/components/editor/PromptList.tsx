@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import type { MessageKey } from "../../messages";
-import type { Project, PromptPreview } from "../../types";
+import type { Project, PromptPreview, PromptReview } from "../../types";
 
 type Run = (action: () => Promise<Project>, shotId?: string) => Promise<Project | null>;
 
@@ -24,6 +24,8 @@ export function PromptList({
 }) {
   const { t } = useI18n();
   const [previews, setPreviews] = useState<PromptPreview[] | null>(null);
+  const [review, setReview] = useState<PromptReview | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState("");
   const [only, setOnly] = useState<"all" | "ai">("ai");
   const [tick, setTick] = useState(0);
@@ -33,10 +35,11 @@ export function PromptList({
     project.shots
       .map(
         (s) =>
-          `${s.id}:${s.visual.mode}:${s.visual.provider}:${s.visual.prompt}:${s.visual.image_prompt ?? ""}:${s.visual.camera}:${s.visual.link ?? ""}:${s.visual.prompt_override ?? ""}:${(s.visual.refs ?? []).join(",")}`,
+          `${s.id}:${s.visual.mode}:${s.visual.provider}:${s.visual.prompt}:${s.visual.image_prompt ?? ""}:${s.visual.camera}:${s.visual.link ?? ""}:${s.visual.prompt_override ?? ""}:${(s.visual.refs ?? []).join(",")}:${s.visual.first_frame ?? ""}`,
       )
       .join("|"),
     JSON.stringify(project.look),
+    JSON.stringify(project.references),
     project.language,
     tick,
   ].join("#");
@@ -45,8 +48,16 @@ export function PromptList({
     let stopped = false;
     api
       .projectPrompts(project.id)
-      .then((data) => !stopped && setPreviews(data.shots))
-      .catch(() => !stopped && setPreviews([]));
+      .then((data) => {
+        if (stopped) return;
+        setPreviews(data.shots);
+        setReview(data.review);
+      })
+      .catch(() => {
+        if (stopped) return;
+        setPreviews([]);
+        setReview(null);
+      });
     return () => {
       stopped = true;
     };
@@ -80,6 +91,19 @@ export function PromptList({
     setNotice(text.trim() ? t("prompt.savedManual", { n: index + 1 }) : t("prompt.savedAuto", { n: index + 1 }));
   }
 
+  async function confirmPrompts() {
+    setConfirming(true);
+    setNotice("");
+    try {
+      setReview(await api.confirmPrompts(project.id));
+      setNotice(t("prompt.confirmed"));
+    } catch (exc) {
+      setNotice((exc as Error).message);
+    } finally {
+      setConfirming(false);
+    }
+  }
+
   return (
     <div className="prompt-list">
       <div className="board-toolbar">
@@ -92,8 +116,26 @@ export function PromptList({
           <button type="button" className="btn small" disabled={!shown.length} onClick={copyAll}>
             {t("prompt.copyAll")}
           </button>
+          <button
+            type="button"
+            className={`btn small ${review?.confirmed ? "ghost" : "primary"}`}
+            disabled={!review || review.confirmed || confirming}
+            title={t("prompt.confirmHint")}
+            onClick={() => void confirmPrompts()}
+          >
+            {review?.confirmed
+              ? t("prompt.confirmed")
+              : confirming
+                ? t("prompt.confirming")
+                : t("prompt.confirm")}
+          </button>
         </div>
       </div>
+      {review && (
+        <p className={`hint small ${review.confirmed ? "" : "warn"}`} title={t("prompt.confirmHint")}>
+          {review.confirmed ? t("prompt.confirmed") : review.reviewed_at ? t("prompt.confirmStale") : t("prompt.unconfirmed")}
+        </p>
+      )}
       {notice && <p className="hint small">{notice}</p>}
       {previews === null && <p className="muted small">{t("prompt.loading")}</p>}
       {previews !== null && project.shots.length === 0 && <p className="muted">{t("editor.noShots")}</p>}

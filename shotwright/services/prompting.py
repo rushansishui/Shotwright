@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -23,6 +24,32 @@ log = logging.getLogger("shotwright.prompting")
 
 PromptLang = Literal["zh", "en"]
 Target = Literal["video", "image"]
+
+
+def review_fingerprint(project: Project) -> str:
+    """完整提示词所依赖内容的稳定指纹，用来判断用户确认后是否又被改动。"""
+    payload = {
+        "language": project.language,
+        "look": project.look.model_dump(exclude={"confirmed", "revised_at"}),
+        "references": [item.model_dump() for item in project.references],
+        "shots": [
+            {
+                "id": shot.id,
+                "mode": shot.visual.mode,
+                "provider": shot.visual.provider,
+                "prompt": shot.visual.prompt,
+                "image_prompt": shot.visual.image_prompt,
+                "prompt_override": shot.visual.prompt_override,
+                "camera": shot.visual.camera,
+                "link": shot.visual.link,
+                "refs": shot.visual.refs,
+                "first_frame": shot.visual.first_frame,
+            }
+            for shot in project.shots
+        ],
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def prompt_language(project: Project) -> PromptLang:

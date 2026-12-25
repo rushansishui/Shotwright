@@ -16,6 +16,23 @@ Windows 上直接双击 `start.bat` 也行，缺什么它会提示对应的 `win
 
 ## 提交前
 
+公共仓库只接收可公开的代码、文档和素材。先用 `git diff --cached` 逐项确认，再从仓库根目录运行以下检查。脚本检查整个 Git 暂存区，覆盖保留路径、文本私钥头和常见专业版依赖名称。未暂存文件不会被扫描。CI 在推送后执行，无法撤回已上传的内容。
+
+```bash
+python scripts/check_public_repo.py
+```
+
+内部规划、市场分析与商业验收记录保存在独立私有库。公开文档只引用公开文件。检查会拒绝保留的文件名、已知内部标题和内部文档链接。移动已跟踪文件后，记得暂存原路径的删除，再检查整个索引。
+
+如需本地自动检查，可在没有现有钩子的仓库中将以下内容以 LF 换行保存到 `.git/hooks/pre-commit`，并赋予执行权限。已有钩子时请合并检查步骤，避免覆盖原有配置。
+
+```sh
+#!/bin/sh
+exec python scripts/check_public_repo.py
+```
+
+示例配置可使用 `.env.example` 或 `.env.sample`，只填写占位值。客户授权、内部报价、真实令牌和文档中的经营信息仍需人工核对。
+
 ```bash
 pytest                 # 全部测试；渲染相关的测试需要本机有 FFmpeg
 ruff check shotwright tests
