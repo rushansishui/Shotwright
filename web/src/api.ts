@@ -14,12 +14,14 @@ import type {
   Project,
   PrecheckRisk,
   PromptPreview,
+  PromptReview,
   ProjectSummary,
   Providers,
   SettingsData,
   SpendMetrics,
   BrandPack,
   PublishPack,
+  PostProductionSuggestions,
   SubjectTemplate,
   TranscriptData,
   CutDraft,
@@ -101,7 +103,12 @@ export const api = {
     request<SettingsData>(`/settings/providers/${kind}/${id}`, json("PUT", { values })),
   saveDefaultProvider: (kind: string, provider: string) =>
     request<SettingsData>("/settings/defaults", json("PUT", { kind, provider })),
-  saveAppSettings: (proxy: string) => request<SettingsData>("/settings/app", json("PUT", { proxy })),
+  saveAppSettings: (body: {
+    proxy?: string;
+    vision_provider?: string;
+    local_only_analysis?: boolean;
+    material_analysis_transcribe?: boolean;
+  }) => request<SettingsData>("/settings/app", json("PUT", body)),
   testProvider: (kind: string, id: string) =>
     request<{ ok: boolean; message: string }>(`/settings/providers/${kind}/${id}/test`, json("POST")),
   voices: (language?: string, provider?: string) => {
@@ -260,7 +267,10 @@ export const api = {
   precheck: (id: string, shotId: string, prompt?: string) =>
     request<{ risks: PrecheckRisk[] }>(`/projects/${id}/shots/${shotId}/precheck`, json("POST", prompt === undefined ? {} : { prompt })),
   /** 全片每个镜头拼好的完整提示词（只读、不花钱）：看这条片子到底会跟模型说什么。 */
-  projectPrompts: (id: string) => request<{ shots: PromptPreview[] }>(`/projects/${id}/prompts`),
+  projectPrompts: (id: string) =>
+    request<{ shots: PromptPreview[]; review: PromptReview }>(`/projects/${id}/prompts`),
+  /** 确认当前完整提示词；之后改动提示词输入会重新变为未确认。 */
+  confirmPrompts: (id: string) => request<PromptReview>(`/projects/${id}/prompts/confirm`, json("POST", {})),
   /** 单个镜头的完整提示词，镜头卡片展开时用。 */
   shotPrompt: (id: string, shotId: string) => request<PromptPreview>(`/projects/${id}/shots/${shotId}/prompt`),
   mergeShot: (id: string, shotId: string) => request<Project>(`/projects/${id}/shots/${shotId}/merge`, json("POST", {})),
@@ -301,18 +311,32 @@ export const api = {
   /** 检索背景音乐候选（只返回元数据+试听地址，不下载）；query 留空时由服务端用大模型提炼。 */
   bgmCandidates: (id: string, query = "") =>
     request<BgmSearchResult>(`/projects/${id}/bgm/candidates`, json("POST", { query })),
+  /** 成片完成后生成标题与 BGM 推荐（不应用、不下载）。 */
+  postProductionSuggest: (id: string) =>
+    request<PostProductionSuggestions>(`/projects/${id}/post-production/suggest`, json("POST", {})),
   /** 下载选中的候选，注册为素材并设为当前背景音乐，返回更新后的项目。 */
   bgmDownload: (id: string, candidate: BgmCandidate) =>
     request<Project>(`/projects/${id}/bgm/download`, json("POST", candidate)),
   /** 上传素材。`asAudio` 用于背景音乐：音乐文件常装在视频容器里，需要按音频登记。 */
-  upload: (id: string, file: File, asAudio = false) => {
+  upload: (id: string, file: File, asAudio = false, analysis = "") => {
     const form = new FormData();
     form.append("file", file);
+    if (analysis.trim()) form.append("analysis", analysis.trim());
     const query = asAudio ? "?as_audio=true" : "";
     return request<{ id: string; kind: string }>(`/projects/${id}/assets${query}`, {
       method: "POST",
       body: form,
     });
+  },
+  /** 用看图模型说明图片或视频素材的内容，不保存文件、不创建项目。 */
+  analyzeMaterials: (files: File[], language = "zh-CN") => {
+    const form = new FormData();
+    for (const file of files) form.append("files", file);
+    form.append("language", language);
+    return request<{ items: { ok: boolean; kind?: string; summary?: string; error?: string }[] }>(
+      "/materials/analyze",
+      { method: "POST", body: form },
+    );
   },
   /** 导入原片并按画面变化自动切成镜头。 */
   importFootage: (id: string, file: File, replaceShots = false) => {

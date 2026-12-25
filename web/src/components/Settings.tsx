@@ -16,6 +16,9 @@ export function Settings() {
   const [error, setError] = useState("");
   const [proxy, setProxy] = useState("");
   const [proxyState, setProxyState] = useState<"" | "saving" | "saved">("");
+  const [visionProvider, setVisionProvider] = useState("");
+  const [localOnly, setLocalOnly] = useState(false);
+  const [transcribe, setTranscribe] = useState(false);
   const { t, lang } = useI18n();
   const kindName = (kind: string) =>
     KINDS.includes(kind) ? t(`status.kind.${kind}` as MessageKey) : kind;
@@ -26,6 +29,9 @@ export function Settings() {
         setProviders(p);
         setData(s);
         setProxy(s.proxy);
+        setVisionProvider(s.vision_provider);
+        setLocalOnly(s.local_only_analysis);
+        setTranscribe(s.material_analysis_transcribe);
       })
       .catch((e) => setError((e as Error).message));
   }
@@ -43,7 +49,14 @@ export function Settings() {
     setProxyState("saving");
     setError("");
     try {
-      await applied(await api.saveAppSettings(proxy));
+      await applied(
+        await api.saveAppSettings({
+          proxy,
+          vision_provider: visionProvider,
+          local_only_analysis: localOnly,
+          material_analysis_transcribe: transcribe,
+        }),
+      );
       setProxyState("saved");
     } catch (e) {
       setError((e as Error).message);
@@ -61,6 +74,13 @@ export function Settings() {
   }
 
   const editable = !!data?.editable;
+  const appDirty =
+    !!data &&
+    (proxy !== data.proxy ||
+      visionProvider !== data.vision_provider ||
+      localOnly !== data.local_only_analysis ||
+      transcribe !== data.material_analysis_transcribe);
+  const llmOptions = providers?.llm ?? [];
 
   return (
     <main className="page settings-page">
@@ -111,11 +131,67 @@ export function Settings() {
                 }}
               />
             </label>
+            <label className="field">
+              <span className="label">{t("settings.visionProvider")}</span>
+              <select
+                className="input"
+                value={visionProvider}
+                disabled={!editable}
+                onChange={(e) => {
+                  setVisionProvider(e.target.value);
+                  setProxyState("");
+                }}
+              >
+                <option value="">{t("settings.visionFollowDefault")}</option>
+                {llmOptions.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {providerName(p, lang)}
+                    {p.configured ? "" : ` · ${t("status.missing")}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={localOnly}
+                disabled={!editable}
+                onChange={(e) => {
+                  setLocalOnly(e.target.checked);
+                  setProxyState("");
+                }}
+              />
+              {t("settings.localOnlyAnalysis")}
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={transcribe}
+                disabled={!editable}
+                onChange={(e) => {
+                  setTranscribe(e.target.checked);
+                  setProxyState("");
+                }}
+              />
+              {t("settings.analysisTranscribe")}
+            </label>
+            <p className="muted small settings-app-hint">{t("settings.localOnlyHint")}</p>
+            <p className={`hint small ${data.vision_status.configured ? "" : "warn"}`}>
+              {data.vision_status.configured
+                ? t("settings.visionReady", {
+                    provider: data.vision_status.provider_name,
+                    model: data.vision_status.vision_model,
+                  })
+                : data.vision_status.reason || t("settings.visionNotReady")}
+              {" · "}
+              {data.vision_status.local ? t("settings.visionLocal") : t("settings.visionCloud")}
+            </p>
+            <p className="muted small settings-app-hint">{t("settings.visionScope")}</p>
             <button
               type="button"
               className="btn"
               disabled={
-                !editable || proxy === data.proxy || proxyState === "saving"
+                !editable || !appDirty || proxyState === "saving"
               }
               onClick={saveProxy}
             >

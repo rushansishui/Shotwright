@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 
 from shotwright import __version__
 from shotwright.api.context import ApiContext
+from shotwright.api.uploads import save_upload
 from shotwright.core import languages, platforms
 from shotwright.db.engine import reader
 from shotwright.media import fonts as font_lib
@@ -166,13 +167,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         filename = Path(file.filename or "font.ttf").name
         with tempfile.TemporaryDirectory(prefix="shotwright-font-") as temp:
             path = Path(temp) / ("upload" + Path(filename).suffix.lower()[:5])
-            size = 0
-            with path.open("wb") as handle:
-                while chunk := file.file.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > font_lib.MAX_FONT_BYTES:
-                        raise HTTPException(413, "字体文件超过 40MB")
-                    handle.write(chunk)
+            save_upload(file, path, max_bytes=font_lib.MAX_FONT_BYTES, too_large="字体文件超过 40MB")
             try:
                 face = font_lib.import_font(settings, path, filename)
             except font_lib.FontError as exc:

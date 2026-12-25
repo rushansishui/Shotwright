@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -11,15 +10,16 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from starlette.background import BackgroundTask
 
 from shotwright.api.context import ApiContext
 from shotwright.api.jobs import IdempotencyConflict
+from shotwright.api.responses import temporary_file_response
 from shotwright.api.schemas import RenderRequest
 from shotwright.core.store import ProjectNotFound, read_json, sha256_file, write_json
 from shotwright.providers import registry
 from shotwright.providers.base import ProviderError
-from shotwright.services import publish, readiness
+from shotwright.services import publish, readiness, spend
+from shotwright.services import studio as studio_service
 
 
 class ProductShotReview(BaseModel):
@@ -112,12 +112,8 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             review = read_json(directory / "product-review.json")
             if not review:
                 raise HTTPException(404, "此成片还没有商品审核记录")
-            video = directory / "video.mp4"
-            review["current"] = (
-                review["revision"] == project.revision
-                and video.is_file()
-                and sha256_file(video) == review["video_sha256"]
-            )
+            current, _ = studio_service.current_product_review(store, project, render_id)
+            review["current"] = current is not None
             return review
 
     @api.put("/projects/{project_id}/renders/{render_id}/product-review")
@@ -182,8 +178,28 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         video = directory / "video.mp4"
         if not video.is_file():
             raise HTTPException(404, "成片文件不存在")
+        review = None
+        video_sha256 = None
+        if project.product_ad is not None:
+            review, video_sha256 = studio_service.current_product_review(store, project, latest["render_id"])
+            if review is None or video_sha256 is None or not review.get("approved"):
+                raise HTTPException(409, "商品审核未通过或已失效，请重新审核当前成片后再导出发布包")
         subtitles = directory / "subtitles.srt"
         pack = publish.plan_pack(project, llm=_text_llm(), duration=float(latest.get("duration") or 0.0))
+        cost_path = directory / "cost.json"
+        if not cost_path.is_file():
+            try:
+                spend.write_receipt(store, project, render_id=latest["render_id"])
+            except OSError:
+                pass
+        manifest = None
+        if project.product_ad is not None and review is not None and video_sha256 is not None:
+            manifest = studio_service.delivery_manifest(
+                project,
+                render_id=latest["render_id"],
+                review=review,
+                video_sha256=video_sha256,
+            )
         temp = Path(tempfile.mkdtemp(prefix="shotwright-publish-"))
         target = temp / publish.pack_name(pack)
         publish.build_pack(
@@ -192,10 +208,11 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             subtitles=subtitles if subtitles.is_file() else None,
             pack=pack,
             target=target,
+            cost=cost_path,
+            manifest=manifest,
         )
-        return FileResponse(
+        return temporary_file_response(
             target,
             media_type="application/zip",
             filename=target.name,
-            background=BackgroundTask(shutil.rmtree, temp, True),
         )

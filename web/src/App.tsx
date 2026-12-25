@@ -1,15 +1,14 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { request } from "./api";
 import { Cut } from "./components/Cut";
-import { Editor } from "./components/Editor";
 import { Home } from "./components/Home";
 import { Workspace } from "./components/Workspace";
-import { Settings } from "./components/Settings";
 import { useI18n } from "./i18n";
 
 type Route =
   | { page: "workspace" }
   | { page: "home" }
+  | { page: "studio" }
   | { page: "settings" }
   | { page: "project"; id: string }
   | { page: "cut"; projectId?: string; assetId?: string };
@@ -19,11 +18,16 @@ function parseHash(): Route {
   const match = hash.match(/^p\/([A-Za-z0-9_-]{1,64})$/);
   if (match) return { page: "project", id: match[1] };
   if (hash === "workspace") return { page: "workspace" };
+  if (hash === "studio") return { page: "studio" };
   if (hash === "settings") return { page: "settings" };
   const cut = hash.match(/^cut(?:\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64}))?$/);
   if (cut) return { page: "cut", projectId: cut[1], assetId: cut[2] };
   return { page: "home" };
 }
+
+const Editor = lazy(() => import("./components/Editor").then(m => ({ default: m.Editor })));
+const Studio = lazy(() => import("./components/Studio").then(m => ({ default: m.Studio })));
+const Settings = lazy(() => import("./components/Settings").then(m => ({ default: m.Settings })));
 
 export function App() {
   const [route, setRoute] = useState<Route>(parseHash);
@@ -58,6 +62,9 @@ export function App() {
             <a href="#/" className={route.page === "home" || (route.page === "project" && !inCut) ? "active" : ""}>
               {t("nav.create")}
             </a>
+            <a href="#/studio" className={route.page === "studio" ? "active" : ""}>
+              {lang === "zh" ? "电商工作台" : "E-commerce Studio"}
+            </a>
             <a href="#/cut" className={inCut ? "active" : ""}>
               {t("nav.cut")}
             </a>
@@ -81,9 +88,12 @@ export function App() {
       </header>
       {route.page === "workspace" && <Workspace />}
       {route.page === "home" && <Home />}
-      {route.page === "settings" && <Settings />}
+      <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
+        {route.page === "studio" && <Studio />}
+        {route.page === "settings" && <Settings />}
+        {route.page === "project" && <Editor key={route.id} projectId={route.id} onOrigin={setProjectOrigin} />}
+      </Suspense>
       {route.page === "cut" && <Cut projectId={route.projectId} assetId={route.assetId} />}
-      {route.page === "project" && <Editor key={route.id} projectId={route.id} onOrigin={setProjectOrigin} />}
     </div>
   );
 }

@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from shotwright.api.context import ApiContext
+from shotwright.api.uploads import save_upload
 from shotwright.core.store import ProjectNotFound
 from shotwright.services import library as library_service
 from shotwright.services import product_ads
@@ -76,11 +77,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         filename = Path(file.filename or "logo.png").name
         with tempfile.TemporaryDirectory(prefix="shotwright-brand-") as temp:
             path = Path(temp) / ("logo" + Path(filename).suffix.lower()[:8])
-            with path.open("wb") as handle:
-                while chunk := file.file.read(1024 * 1024):
-                    if handle.tell() + len(chunk) > 20 * 1024 * 1024:
-                        raise HTTPException(413, "Logo 超过 20MB")
-                    handle.write(chunk)
+            save_upload(file, path, max_bytes=20 * 1024 * 1024, too_large="Logo 超过 20MB")
             pack.logo = library._add_file(path)  # noqa: SLF001 —— 同一个类的内部复用
         return library.save_brand(pack).to_dict()
 

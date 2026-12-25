@@ -13,6 +13,12 @@ storage_dir = "storage/projects"
 # proxy = ""
 # 渲染时为没有画面的镜头自动检索一次素材（AI 镜头需在渲染时勾选"收费生成"才会调用 AI）
 auto_fetch_visuals = true
+# 图片/视频分析专用 Provider（填 llm 类别里的 id，例如 "ollama"）。留空时跟随默认文字模型。
+# vision_provider = "ollama"
+# 禁止把客户图片、视频帧和口播音频发给本机/内网以外的模型。开启后不满足会明确报错。
+# local_only_analysis = false
+# 分析视频时同时转写原声口播（需要可用的 ASR；local_only_analysis 开启时只允许本地/内网 ASR）。
+# material_analysis_transcribe = false
 # 服务只接受发给本机地址（localhost / 127.0.0.1）的请求，防止被其他网页借道访问。
 # 在局域网或 Docker 里给别的电脑用时，把服务器的 IP 或域名加到这里，例如 ["192.168.1.20"]
 # allowed_hosts = []

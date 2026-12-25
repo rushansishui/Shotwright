@@ -1,5 +1,6 @@
 """新增的收费配音服务：Azure、硅基流动、MiniMax、ElevenLabs。"""
 
+import sys
 from concurrent.futures import Executor, Future
 
 import pytest
@@ -87,6 +88,17 @@ def _fake_edge(monkeypatch, failures: int):
     return calls
 
 
+def test_edge_system_proxy(monkeypatch):
+    from shotwright.providers.tts import edge
+
+    monkeypatch.setattr(edge, "getproxies", lambda: {"https": "http://localhost:8080"})
+    monkeypatch.setattr(edge, "proxy_bypass", lambda host: False)
+    assert edge.EdgeTTS({}).proxy == "http://localhost:8080"
+    assert edge.EdgeTTS({"proxy": "http://localhost:9999"}).proxy == "http://localhost:9999"
+    monkeypatch.setattr(edge, "proxy_bypass", lambda host: True)
+    assert edge.EdgeTTS({}).proxy is None
+
+
 def test_edge_retries_after_timeout(monkeypatch, tmp_path):
     from shotwright.providers.tts.edge import EdgeTTS
 
@@ -107,3 +119,35 @@ def test_edge_gives_up_with_hint(monkeypatch, tmp_path):
         tts.synthesize("hi", voice="en-US-AriaNeural", rate=1.0, volume=1.0, output=tmp_path / "a.mp3")
     assert calls["n"] == 3
     assert not (tmp_path / "a.mp3").exists()
+
+
+def test_windows_sapi_is_a_free_offline_provider():
+    spec = registry.spec("tts", "windows_sapi")
+    assert spec.free is True
+    assert spec.offline is True
+    assert spec.paid is False
+
+
+def test_windows_sapi_language_choice():
+    from shotwright.providers.tts.windows_sapi import _language_for
+
+    assert _language_for("你好，世界", "zh-CN-XiaoxiaoNeural") == "zh-CN"
+    assert _language_for("Hello world", "zh-CN-XiaoxiaoNeural") == "en-US"
+    assert _language_for("Hello world", "en-US-AriaNeural") == "en-US"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows SAPI is Windows-only")
+def test_windows_sapi_synthesizes_offline_audio(tmp_path):
+    from shotwright.providers.tts.windows_sapi import WindowsSapiTTS
+
+    tts = WindowsSapiTTS({})
+    result = tts.synthesize(
+        "Shotwright offline voice test.",
+        voice="en-US-AriaNeural",
+        rate=1.0,
+        volume=1.0,
+        output=tmp_path / "offline.wav",
+    )
+    assert result.path.is_file()
+    assert result.path.suffix == ".wav"
+    assert result.duration and result.duration > 0.2

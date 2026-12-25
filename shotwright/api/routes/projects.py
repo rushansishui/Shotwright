@@ -6,16 +6,15 @@ import base64
 import hashlib
 import json
 import math
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from starlette.background import BackgroundTask
 
 from shotwright.api.context import MAX_ARCHIVE, ApiContext
+from shotwright.api.responses import temporary_file_response
 from shotwright.api.schemas import (
     ApplyMaterials,
     ChargeConsent,
@@ -30,6 +29,7 @@ from shotwright.api.schemas import (
     SuggestTitles,
     UpdateProject,
 )
+from shotwright.api.uploads import save_upload
 from shotwright.core import languages
 from shotwright.core.models import Project, VoiceSettings
 from shotwright.media import ffmpeg
@@ -207,7 +207,12 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
     def _materials(items) -> list[brief_service.Material]:
         return [
             brief_service.Material(
-                kind=item.kind, role=item.role, name=item.name, note=item.note, asset_id=item.asset_id
+                kind=item.kind,
+                role=item.role,
+                name=item.name,
+                note=item.note,
+                asset_id=item.asset_id,
+                analysis=item.analysis,
             )
             for item in items
         ]
@@ -284,6 +289,10 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             # 没配大模型、但脚本是自己写好的：一段一个镜头，画面先用上传的图片、视频或纯色底，不花钱也能出片。
             board = storyboard.plain_storyboard(body.script or [], title=project.title)
         else:
+            references = [
+                (subject.kind, f"{subject.code} {subject.name}：{subject.appearance}".strip("： "))
+                for subject in project.look.subjects
+            ] + [(reference.role, reference.label) for reference in project.references if reference.enabled]
             board = storyboard.write_storyboard(
                 llm,  # type: ignore[arg-type]
                 body.subject.strip(),
@@ -294,6 +303,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
                 aspect=project.canvas.aspect,
                 script=body.script,
                 materials=brief_service.describe_materials(materials),
+                references=references or None,
                 provider_id=settings.default_provider("video_gen"),
             )
 
@@ -511,11 +521,10 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         temp = Path(tempfile.mkdtemp(prefix="shotwright-export-"))
         target = temp / f"{name}.zip"
         archive_service.export_project(store, project, target)
-        return FileResponse(
+        return temporary_file_response(
             target,
             media_type="application/zip",
             filename=f"{name}.shotwright.zip",
-            background=BackgroundTask(shutil.rmtree, temp, True),
         )
 
     @api.post("/projects/import", status_code=201)
@@ -523,11 +532,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         """导入之前导出的项目包，返回新项目。"""
         with tempfile.TemporaryDirectory(prefix="shotwright-import-") as temp:
             path = Path(temp) / "project.zip"
-            with path.open("wb") as handle:
-                while chunk := file.file.read(1024 * 1024):
-                    if handle.tell() + len(chunk) > MAX_ARCHIVE:
-                        raise HTTPException(413, "项目包超过 2GB")
-                    handle.write(chunk)
+            save_upload(file, path, max_bytes=MAX_ARCHIVE, too_large="项目包超过 2GB")
             try:
                 project = archive_service.import_project(store, path, title=title or None)
             except archive_service.ArchiveError as exc:

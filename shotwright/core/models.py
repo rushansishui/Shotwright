@@ -900,6 +900,10 @@ class Project(_Model):
     """导出时把整片响度统一到这个值（LUFS），短视频平台常用 -14；为空时不处理。"""
     references: list[ReferenceAsset] = Field(default_factory=list)
     """项目级参考素材库：产品图、人物设定、Logo、风格图。镜头生成时作为参考。"""
+    prompt_confirmed: str = ""
+    """用户确认过的完整提示词指纹；提示词相关设置改变后与当前指纹不一致即视为未确认。"""
+    prompt_confirmed_at: float | None = None
+    """最近一次确认提示词的时间。"""
     shots: list[Shot] = Field(default_factory=list)
     assets: dict[str, Asset] = Field(default_factory=dict)
     budget: float | None = Field(None, ge=0.0, le=1_000_000)

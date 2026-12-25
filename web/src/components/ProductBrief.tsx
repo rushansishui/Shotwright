@@ -22,7 +22,7 @@ function load(): ProductForm {
   }
 }
 
-export function ProductBrief({ disabled, onApply }: { disabled: boolean; onApply: (brief: string) => boolean }) {
+export function ProductBrief({ hidden, disabled, onApply }: { hidden: boolean; disabled: boolean; onApply: (brief: string) => boolean }) {
   const { t } = useI18n();
   const [product, setProduct] = useState(load);
   const [status, setStatus] = useState("");
@@ -41,7 +41,7 @@ export function ProductBrief({ disabled, onApply }: { disabled: boolean; onApply
       : t("productBrief.cancelled"));
   }
 
-  return <details className="product-brief">
+  return <details className="product-brief" hidden={hidden}>
     <summary>{t("productBrief.title")}</summary>
     <fieldset disabled={disabled}>
       {fields.map((key) => {

@@ -7,11 +7,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from shotwright.api.context import BGM_KEY, MAX_UPLOAD, ApiContext
 from shotwright.api.schemas import AmbienceSearch, BgmDownload, BgmSearch
+from shotwright.api.uploads import save_upload
 from shotwright.core.models import Project
 from shotwright.core.store import ProjectNotFound
 from shotwright.services import footage, music, visuals
@@ -28,7 +29,12 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
     # ---- 素材 ---------------------------------------------------------------
 
     @api.post("/projects/{project_id}/assets", status_code=201)
-    def upload_asset(project_id: str, file: UploadFile = File(...), as_audio: bool = False):
+    def upload_asset(
+        project_id: str,
+        file: UploadFile = File(...),
+        as_audio: bool = False,
+        analysis: str = Form(""),
+    ):
         """上传素材。``as_audio=true`` 时按背景音乐处理（音乐文件常装在视频容器里）。"""
         _id(project_id)
         if not store.exists(project_id):
@@ -36,16 +42,12 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         filename = Path(file.filename or "upload").name
         with tempfile.TemporaryDirectory(prefix="shotwright-upload-") as temp:
             path = Path(temp) / ("upload" + Path(filename).suffix.lower()[:8])
-            size = 0
-            with path.open("wb") as handle:
-                while chunk := file.file.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > MAX_UPLOAD:
-                        raise HTTPException(413, "文件超过 500MB")
-                    handle.write(chunk)
+            save_upload(file, path, max_bytes=MAX_UPLOAD, too_large="文件超过 500MB")
             with store.lock(project_id):
                 project = store.load(project_id)
                 asset = visuals.add_upload(store, project, path, filename=filename, prefer_audio=as_audio)
+                if analysis.strip():
+                    asset.meta["analysis"] = analysis.strip()[:800]
                 store.save(project)
         return asset
 
@@ -67,13 +69,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         filename = Path(file.filename or "footage").name
         with tempfile.TemporaryDirectory(prefix="shotwright-footage-") as temp:
             path = Path(temp) / ("footage" + Path(filename).suffix.lower()[:8])
-            size = 0
-            with path.open("wb") as handle:
-                while chunk := file.file.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > MAX_UPLOAD:
-                        raise HTTPException(413, "文件超过 500MB")
-                    handle.write(chunk)
+            save_upload(file, path, max_bytes=MAX_UPLOAD, too_large="文件超过 500MB")
             with store.lock(project_id):
                 project = store.load(project_id)
                 result = footage.import_footage(

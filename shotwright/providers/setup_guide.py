@@ -104,6 +104,11 @@ GUIDES: dict[tuple[str, str], tuple[str, str]] = {
         "不出声，只用来离线预览画面和字幕。",
         "No sound; only for previewing pictures and subtitles offline.",
     ),
+    ("tts", "windows_sapi"): (
+        "免费、离线：使用 Windows 已安装的本地语音。不需要 Key；可在服务设置里指定系统声音，留空按语言自动选择。",
+        "Free and offline: uses speech voices installed in Windows. No key needed; optionally enter a system voice, "
+        "or leave it empty to choose by language.",
+    ),
     ("tts", "azure"): (
         "在 Azure 门户创建「语音服务」资源，复制它的 Key 和区域（例如 eastasia）。有免费额度，超出按字符收费。",
         "Create a Speech resource in the Azure portal and copy its key and region (e.g. eastasia). "

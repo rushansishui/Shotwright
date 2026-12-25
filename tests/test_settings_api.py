@@ -39,8 +39,11 @@ def test_config_edit_keeps_comments_and_line_endings(tmp_path):
     assert tomllib.loads(raw)["a"] == {"x": 'q"\\', "y": "2"}
     config_edit.update(path, ["a"], {"y": None})
     config_edit.update(path, ["b", "c"], {"z": "3"})
+    config_edit.update(path, ["b", "c"], {"flag": True, "off": False})
     data = tomllib.loads(path.read_text())
-    assert data == {"a": {"x": 'q"\\'}, "b": {"c": {"z": "3"}}}
+    assert data == {"a": {"x": 'q"\\'}, "b": {"c": {"z": "3", "flag": True, "off": False}}}
+    config_edit.update(path, ["b", "c"], {"flag": None})
+    assert "flag" not in tomllib.loads(path.read_text())["b"]["c"]
 
 
 def test_save_provider_masks_secret_and_takes_effect(tmp_path, monkeypatch):
@@ -79,6 +82,23 @@ def test_defaults_and_proxy(tmp_path):
     assert data["app"]["proxy"] == "http://127.0.0.1:7890" and data["defaults"]["video_gen"] == "wan"
     client.put("/api/v2/settings/app", json={"proxy": ""})
     assert "proxy" not in tomllib.loads(path.read_text(encoding="utf-8"))["app"]
+    r = client.put(
+        "/api/v2/settings/app",
+        json={"vision_provider": "ollama", "local_only_analysis": True, "material_analysis_transcribe": True},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["vision_provider"] == "ollama"
+    assert body["local_only_analysis"] is True
+    assert body["material_analysis_transcribe"] is True
+    assert body["vision_status"]["local_only"] is True
+    assert settings.vision_provider == "ollama"
+    assert settings.local_only_analysis is True
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert data["app"]["vision_provider"] == "ollama"
+    assert data["app"]["local_only_analysis"] is True
+    assert data["app"]["material_analysis_transcribe"] is True
+    assert client.put("/api/v2/settings/app", json={"vision_provider": "nope"}).status_code == 404
 
 
 def test_test_connection_reports_missing_key(tmp_path, monkeypatch):

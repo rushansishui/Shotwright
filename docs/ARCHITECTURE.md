@@ -1,6 +1,10 @@
-# Shotwright 架构说明
+# Shotwright 系统架构
 
-Shotwright 以**镜头（Shot）**为基本单位：一个视频是一个项目（Project），项目由有序的镜头组成，每个镜头引用素材（Asset）。渲染按镜头增量进行，改一个镜头只重做这个镜头和最后的拼接导出。
+适用版本 **v1.0.2** · 代码基线 [45b6fa6](https://github.com/rushansishui/Shotwright/tree/45b6fa6) · SQLite 结构版本 **0004**
+
+[运行架构](#运行架构) · [工作区与存储](#工作区与存储) · [任务恢复](#渲染任务生命周期) · [部署与运维](#部署与运维) · [代码目录](#目录) · [接口](#api)
+
+Shotwright 以**镜头（Shot）**为基本单位：一个视频是一个项目（Project），项目由有序的镜头组成，每个镜头引用素材（Asset）。渲染按镜头增量进行，修改镜头后可复用指纹未变的中间结果。字幕、转场、混音等全局处理仍可能需要重新执行。
 
 ## 系统概览
 
@@ -15,6 +19,108 @@ Shotwright 以**镜头（Shot）**为基本单位：一个视频是一个项目�
 从想法或脚本创建项目时，分镜服务把文案、画面描述和主体设定写入项目。从原片开始时，剪辑服务根据文稿编辑或画面切点创建原声镜头，通过入出点引用原文件。两个入口共用分镜编辑、素材选择、审片和渲染流程。
 
 项目、素材和成片存放在本地。启用云端 Provider 时，调用所需的文案、参考图或音频按服务能力发送给对应 Provider。部署和配置入口见 [README](../README.md)。
+
+## 运行架构
+
+Shotwright 采用本地优先的模块化单体架构。浏览器和 Windows 桌面窗口共用 React 18、TypeScript 和 Vite 构建的界面。FastAPI 在本机提供静态资源和 REST API，后台线程负责渲染调度、目录同步与备份。CLI 复用 Python 业务模块，可直接执行离线维护。图中的箭头表示调用或数据访问关系。
+
+```mermaid
+flowchart TB
+    Web["浏览器 / Windows WebView2"] --> UI["React 工作界面"]
+    UI --> API["Uvicorn + FastAPI /api/v2"]
+    Auto["n8n / 自动化客户端"] --> API
+    API --> Services["项目、分镜、剪辑、广告变体"]
+    CLI["CLI"] --> Services
+    API --> Queue["渲染任务管理"]
+    API --> Catalog["目录同步与工作区维护"]
+    Queue --> Pipeline["镜头渲染、配音、字幕与合成"]
+    Services --> Store["ProjectStore"]
+    Services --> Providers["Provider 注册表"]
+    Pipeline --> Providers
+    Pipeline --> Media["FFmpeg / FFprobe"]
+    Pipeline --> Store
+    Store --> Files["项目 JSON、素材与成片"]
+    Media --> Files
+    Catalog --> Files
+    Catalog --> SQL[("SQLite")]
+    Queue --> SQL
+    Services --> Journal["远程请求与费用记录"]
+    Journal --> SQL
+    Providers --> Local["本地能力"]
+    Providers --> Cloud["已配置的外部服务"]
+```
+
+[应用入口](../shotwright/api/app.py) 创建 Settings、ProjectStore、Catalog 和任务管理器，通过 [ApiContext](../shotwright/api/context.py) 供路由共用。启动时检查已有任务和远程生成记录。关闭时停止后台服务。SQLite 关闭后，图中的数据库路径不再承担在线业务。
+
+### 工作区入口
+
+| 页面 | 主要操作 | 后端入口 |
+| --- | --- | --- |
+| 项目管理 | 搜索、标签、收藏、回收站、历史版本 | [management.py](../shotwright/api/routes/management.py) |
+| 任务中心 | 查看渲染事件、重试、取回已受理的视频 | [workspace.py](../shotwright/api/routes/workspace.py)、[app.py](../shotwright/api/app.py) |
+| 素材中心 | 查找素材引用和缺失文件 | [resources.py](../shotwright/db/resources.py) |
+| 费用分析 | 按项目、模型和日期核对估算、确认金额及退款 | [resources.py](../shotwright/db/resources.py) |
+| 系统管理 | 查看容量、检查环境、维护索引、归档和备份 | [系统诊断](../shotwright/api/routes/system.py)、[数据库维护](../shotwright/db/maintenance.py) |
+
+前端入口为 [Workspace.tsx](../web/src/components/Workspace.tsx)。系统概览定期读取轻量统计。完整性检查、归档和压缩由用户单独触发。原有「项目管理 → 备份恢复」仍可访问。
+
+## 工作区与存储
+
+**完整项目由项目文件保存。任务、付费请求和账务历史依赖 SQLite。** 重新索引可以恢复项目查询能力，无法从项目文件完整推导出这些历史记录。
+
+| 数据 | 主要存放位置 | 读写责任 |
+| --- | --- | --- |
+| 分镜、文案、画布、素材选择、修订号 | 每个项目目录的 `project.json` | ProjectStore 在项目锁内校验修订并原子保存 |
+| 上传素材、生成结果、缓存和成片 | 项目目录及共享素材库 | 媒体引擎读写文件，SQLite 保存引用与摘要 |
+| 目录、偏好、任务、远程请求、费用 | 项目根目录下的 `.shotwright/database/shotwright.db` | [数据库引擎](../shotwright/db/engine.py) 管理只读访问、写事务和维护锁 |
+| 服务配置与密钥 | `config.toml` 及环境变量 | [配置模块](../shotwright/config.py) 加载。迁移时另行保护与转移 |
+
+### 数据库运行模式
+
+`SHOTWRIGHT_DATABASE_MODE` 优先于 `config.toml` 的 `[database].mode`。新模板采用 `on`，旧配置缺少该项时默认关闭。
+
+| 模式 | 项目列表 | 任务与管理 |
+| --- | --- | --- |
+| `off` | 文件读取 | 使用传统任务记录，删除项目不进入工作区回收站 |
+| `shadow` | 维护影子索引，列表仍走文件路径 | 用于过渡核验，不启用完整工作区及回收站 |
+| `on` | 优先使用 SQLite 分页，异常时保留文件浏览能力 | 持久化队列、任务核对、费用、回收站和备份管理 |
+
+### 结构版本与数据归属
+
+[迁移脚本](../shotwright/db/migrations/versions) 按四个版本建立 17 张核心业务表。这里不计 Alembic 版本表及全文检索辅助结构。
+
+| 迁移 | 数据表 | 关联方式 |
+| --- | --- | --- |
+| 0001 项目索引 | `workspace_meta`、`projects`、`project_index`、`project_render_summary`、`index_state` | 工作区身份校验后，按项目 ID 关联摘要、成片和同步状态 |
+| 0002 任务 | `jobs`、`job_events`、`job_attempts`、`provider_requests`、`renders` | 任务 ID 关联事件及执行尝试。供应商远程编号与本地任务 ID 分开保存 |
+| 0003 素材与费用 | `asset_contents`、`asset_files`、`project_assets`、`model_calls`、`cost_records` | 内容哈希关联文件和素材引用。调用记录与费用核对分别维护 |
+| 0004 项目管理 | `project_preferences`、`project_search` | 按项目 ID 关联偏好与检索内容 |
+
+### 写入、失效与重建
+
+1. 编辑保存先检查项目修订号。成功写入后标记摘要失效，由 [Catalog](../shotwright/db/catalog.py) 刷新列表和检索数据。文件保存与数据库更新跨越两个存储介质，允许短暂延迟。
+2. 启动时可先使用已有索引，后台核对外部变化。首次建库或索引损坏需要全量扫描。达到 100 个非隐藏目录项时，[重建程序](../shotwright/db/index.py) 每批处理最多 64 项，最多四个线程并行读取。
+3. 读取失败时保留旧索引。写入使用单个事务，提交前复核项目清单、文件大小和修改时间。发现变化时回滚。该检查不能识别保留大小和时间戳的所有外部修改，重建期间应暂停编辑。
+
+## 部署与运维
+
+| 运行方式 | 入口 | 数据边界 |
+| --- | --- | --- |
+| 源码或浏览器 | `python -m shotwright serve` | 默认访问 `http://127.0.0.1:8000`，端口冲突时以终端输出为准 |
+| Windows 安装版 | [desktop.py](../shotwright/desktop.py) | pywebview 承载同一套页面。升级前退出旧进程并保留工作区 |
+| Docker Compose | [docker-compose.yml](../docker-compose.yml) | 默认将宿主机 `./docker-data` 挂载到 `/data`。重建容器时保留整个挂载目录 |
+
+推荐一个应用实例管理一个本地工作区。跨进程锁和租约用于协调本机访问。远程镜像目录仅用于备份。服务默认面向本机使用，对外开放前需单独设计访问控制，主机名校验无法替代用户身份认证。
+
+| 运维操作 | 覆盖范围与限制 |
+| --- | --- |
+| 环境诊断 | `GET /api/v2/diagnostics` 返回版本、工具是否可找到、磁盘可用空间和数据库可读性。此检查不执行转码或数据库完整性扫描 |
+| 健康检查 | `POST /api/v2/workspace/maintenance` 检查 SQLite 完整性、外键及搜索索引。附加 `?rebuild=true` 触发重建 |
+| 归档及压缩 | `POST /api/v2/workspace/maintenance/archive` 保存数据库副本。附加 `?compact=true` 时先归档再执行 VACUUM。需暂停编辑并处理活动任务 |
+| 完整备份与恢复 | [工作区备份](../shotwright/db/workspace_backup.py) 包含项目、媒体、共享库及数据库。校验 SHA-256 后恢复到独立目录。配置与密钥单独保存 |
+| 自动镜像 | 默认关闭。设置 `SHOTWRIGHT_BACKUP_MIRROR` 并启用自动备份后复制到独立目录。本地轮换与镜像成功与否分开处理。镜像未加密，需限制目录访问 |
+
+升级、回退和镜像配置参见 [SQLite 运维说明](SQLITE_DEVELOPMENT_PLAN.md#数据库运维) 和 [v1.0.2 发布说明](RELEASE_1.0.2.md)。
 
 ## 分层
 
@@ -32,7 +138,7 @@ Shotwright 以**镜头（Shot）**为基本单位：一个视频是一个项目�
 └──────────────────────────────────────────────────────────────┘
 ```
 
-依赖只能自上而下：入口层不直接调用 Provider，Provider 不依赖服务层，核心层不依赖任何上层模块。
+核心处理模块按下述依赖方向组织。API 入口负责装配服务和运行上下文，数据库模块负责索引与持久化。
 
 这条规则由 `scripts/check_layers.py` 在 CI 里检查（顺序是 `core < providers < media < pipeline < services`）。确实有意的例外写在脚本的 `EXCEPTIONS` 里，每条带理由；新增的向上依赖会让 CI 直接失败。目前登记的例外只有三类：渲染时补素材（`pipeline/render.py` → `services.visuals`）、成片抽帧检查与原声镜头的识别时间（懒加载 `services.inspect` / `services.transcribe`），以及 Provider 直接用 `media/ffmpeg.py` 做音频转码。
 
@@ -120,7 +226,9 @@ shotwright/
 │   ├── routes/          按主题分的接口：system、settings、projects、shots、transcripts、
 │   │                    generation（生成与一键生成）、assets（素材与音乐）、renders
 │   ├── schemas.py       请求体
-│   └── jobs.py          渲染任务队列
+│   ├── jobs.py          传统任务队列
+│   └── durable_jobs.py  SQLite 持久化任务与租约
+├── db/                  迁移、索引、请求日志、费用和备份
 ├── config.py            config.toml + 环境变量
 └── cli.py
 web/                     React + Vite 前端
@@ -197,13 +305,42 @@ storage/projects/<项目id>/
 
 ### 渲染任务生命周期
 
-API 渲染任务由 [JobManager](../shotwright/api/jobs.py) 在进程内管理，默认单工作线程。任务从排队进入运行，最终变为完成、失败或取消。取消排队任务会立即更新状态，取消运行中的任务通过取消事件传递给渲染器。执行器启动回调时在锁内读取任务，已取消或已被历史清理移除的任务会直接退出。
+应用根据数据库模式选择任务管理器。本地渲染和远程付费生成分别恢复，避免用重提渲染的方式处理状态不明的付费请求。
 
-任务记录以 JSON 保存在项目存储根目录下的 `.render-jobs/`。提交、排队取消和执行结束时写入记录，运行中的进度在内存中更新。重启时，已结束的任务可继续查询。对未结束的记录，若对应目录已有 `render.json` 和 `video.mp4`，则恢复为完成，其余标记为中断（`failed`），由调用方决定是否重提。
+**SQLite 开启时**，[DurableJobs](../shotwright/api/durable_jobs.py) 将渲染意图写入数据库，执行者通过事务领取任务，按所有者和租约更新进度与终态。租约为 45 秒。取消运行中的任务需要等待执行器检查取消标记。
 
-云端素材生成有独立的恢复路径。项目中已保存的 Provider 任务 ID 可用于找回素材结果。渲染执行和幂等检查依赖单实例的内存锁，共用存储的多个 API 进程需要另行协调。
+```mermaid
+sequenceDiagram
+    participant UI as 客户端
+    participant API as 渲染接口
+    participant DB as SQLite
+    participant Worker as 本地执行者
+    participant Disk as 项目目录
+    UI->>API: 提交渲染，可附幂等键
+    API->>DB: 核对请求并登记排队任务
+    API-->>UI: 返回任务编号
+    Worker->>DB: 原子领取并写入执行记录
+    loop 执行期间
+        Worker->>DB: 续租、更新进度、检查取消标记
+    end
+    Worker->>Disk: 成功时保存成片与元数据
+    Worker->>DB: 校验所有者和租约后更新终态
+    UI->>API: 查询进度和结果
+```
 
-规则：
+| 中断位置 | 恢复方式 |
+| --- | --- |
+| 已入队、尚未领取 | 服务启动后继续调度持久化队列 |
+| 执行者失联、租约到期 | 核对磁盘产出，无法确认完成时记录中断。旧执行者不能覆盖新结果 |
+| 供应商可能已受理，远程编号未知 | [请求日志](../shotwright/db/requests.py) 标记待核对，阻止自动重复提交。人工核对不会下载文件或触发退款 |
+| 已取得视频远程编号 | 启动恢复和任务中心的手动取回共用镜头请求锁。支持恢复的供应商继续查询原请求，暂时失败保留待处理状态 |
+| 视频已保存、请求日志尚未更新 | 启动时核对候选素材、供应商、原任务编号和文件存在性，匹配后补记完成 |
+
+**SQLite 关闭或使用影子模式时**，[JobManager](../shotwright/api/jobs.py) 在进程内调度，任务记录保存在项目根目录的 `.render-jobs/`。重启后检查未结束任务的 `render.json` 与 `video.mp4`，没有有效成片则标记失败。切换到持久化队列后，导入旧历史不会触发重新执行。
+
+### 渲染规则
+
+
 
 1. **画面准备**：渲染时，没有画面且未锁定的镜头会自动检索或生成一次。`ai` / `image` 镜头只有在提交渲染时确认了收费（`confirm_charge`）才会调用 AI；未确认、未配置或生成失败时，有检索词就改用素材检索，仍拿不到素材才使用纯色画面。每种情况都在结果里给出提示，不中断渲染。
 2. **图片镜头**：图片素材（上传或 AI 图片）渲染时加慢推镜头（Ken Burns）：先按两倍画布适配，再用 `zoompan` 从 1.0 匀速放大到 1.1 倍。
@@ -247,12 +384,15 @@ AI 画面要和商品一致，前提是全片设定里的主体都备好了参�
 
 1. **诉求**：首页先选视频类型（商品广告、品牌宣传、知识科普、口播、原片改造），按类型给模板和例子（见 `docs/BRIEF_TEMPLATES.md`），提交前检查没填的占位、诉求太短、没写外观。
 1.5 **引导式新建**（`services/brief.py`，首页「从主题开始」）：`POST /brief/normalize` 把一句话想法按视频类型的诉求模板（界面传入当前语言的模板）整理成完整诉求，不能编造的事实写成【待补充：…】；`POST /brief/script` 按诉求写逐段口播脚本，交给用户修改。确认后界面先建空项目、上传素材，再调 `POST /projects/{id}/storyboard`：带定稿脚本时大模型只配画面，镜头文案逐字替换成脚本（多的镜头去掉、少的补上）；素材说明以 M1、M2… 编号交给大模型，它可以给镜头标 `footage` 建议直接用哪段素材。`apply_materials` 再把素材归位：产品图 / 人物照片进第一个同类主体的 `images`，Logo / 风格图进主体库，画面素材先按建议、其余按顺序放进镜头，音频作背景音乐。粘贴文案模式用 `POST /projects/{id}/materials` 只做归位。创作记录：`Project.idea` 存用户最初的想法，`Project.subject` 是诉求，`Project.script` 存生成分镜时的文案（定稿脚本、AI 写的或粘贴拆出的段落），之后改镜头文案不影响；复制项目时一起带走。编辑页「以此为基础新建」把它们和视频设置写进浏览器里的新建草稿（`web/src/draft.ts`），回到首页继续改。
+1.6 **素材理解**（`services/material_analysis.py`，可选）：整理诉求、写脚本和分镜之前，首页先调 `POST /materials/analyze` 用看图模型读待分析图片或视频的三帧画面，返回结构化结果（`summary` / `subjects` / `scene` / `on_screen_text` / `limitations` / `transcript`）和可改写的合并文本。视频取 20% / 50% / 80% 三帧，结果按文件 SHA-256、分析版本、语言、视觉 Provider 和模型、是否转写及 ASR 模型缓存到 `storage/projects/cache/material-analysis/`，重复分析直接命中缓存。`material_analysis_transcribe=true` 时再调可用的 ASR 转写视频口播，并写入 `transcript`；音频素材本身仍只按用途/备注处理。结果写入 `MaterialNote.analysis` 并随素材上传存到 `Asset.meta["analysis"]`，`brief` / `script` / `storyboard` 的 M1、M2… 素材说明中带「画面分析：…」。分析接口一次最多 20 个文件。视觉 Provider 通过 `[app].vision_provider`（或 `SHOTWRIGHT_VISION_PROVIDER`）独立选择，留空跟随默认文字模型；`[app].local_only_analysis=true` 时，任何非本机/非内网的视觉 Provider 都会被拒绝，主体描述、生成画面检查、成片抽检和选素材也共用这条限制，不静默回退云端。没有可用/合规的看图模型或识别失败时退回文件名、用途和用户备注，不阻断原流程。
 2. **写分镜**（`services/storyboard.py`）：把视频类型、画面比例、目标时长、主体库说明和诉求原文交给大模型。先定全片设定（主体代号与外观、场景、风格、禁止项、调色），再按视频类型的叙事结构写镜头：每个镜头有镜头类型、文案、检索词、画面描述（中文 120–200 字 / 英文 60–120 词）、静态画面描述、运镜和衔接说明。出稿后自检（时长、缺主体、描述过短、缺衔接、未定义代号），不合格时带着问题重写一次。按镜头类型选默认画面来源。
-3. **拼提示词**（`services/prompting.py`）：镜头里只存这个镜头本身的描述；生成时按「镜头描述 → 运镜 → 衔接 → 用到的主体外观 → 场景与风格 → 主体库参考要求 → 禁止项（含不出现文字）」拼出完整提示词。主体上传了参考图（产品实拍、人物照片）时：AI 视频没有指定首帧时，生成服务支持参考图（Seedance 2.x 的 `reference_image`）就把画面里提到的主体的图片作为参考图提交，构图不受限制、外观保持一致，模型拒绝时（4xx，不扣费）改用第一张作为首帧重试；不支持参考图的服务直接用第一张作为首帧；提示词里写明「参考图 N = 哪个主体（哪一款）」，并要求颜色、图案、Logo 和参考图完全一致；同一主体的几张图常是不同颜色，默认每个主体只交主图，镜头可以用 `ShotVisual.refs` 指定用哪几张（`prompting.shot_references` 统一决定，生成、看图检查共用）；画面描述里点名了几款颜色时带上这几款；参考图上限跟生成服务走（Seedance 2.x 9 张，其他 4 张），放不下时产品优先于人物；提示词要求款式结构（领型、帽子、拉链、口袋、缝线）照参考图，人物参考图只参考五官发型、不照搬衣服；`POST /projects/{id}/look/{code}/describe` 用看图模型按参考图写外观描述（不收费）；没有照片的主体可以用 `POST /projects/{id}/look/{code}/image` 生成一张纯色背景的定妆图（收费，需确认），作为该主体的参考图；写分镜后画面里出现产品、人物、物品的镜头默认用 AI 来源而不是素材库；渲染前体检提示「主体没有参考图」和「画面里有主体却用素材库」；AI 图片在服务支持时（Seedream 4.0 起）把这些图缩到 1536 宽作为参考图一起提交，模型不接受时（4xx，不扣费）去掉参考图重试；提示词里加一句保持外观一致的要求；看图检查也拿这些图对比。提示词跟随项目语言（中文项目用中文，其他用英文），模型不支持时提交前用大模型翻译（Provider 的 `prompt_languages`）。
+3. **拼提示词**（`services/prompting.py`）：镜头里只存这个镜头本身的描述；生成时按「镜头描述 → 运镜 → 衔接 → 用到的主体外观 → 场景与风格 → 主体库参考要求 → 禁止项（含不出现文字）」拼出完整提示词。主体上传了参考图（产品实拍、人物照片）时：AI 视频没有指定首帧时，生成服务支持参考图（Seedance 2.x 的 `reference_image`）就把画面里提到的主体的图片作为参考图提交，构图不受限制、外观保持一致，模型拒绝时（4xx，不扣费）改用第一张作为首帧重试；不支持参考图的服务直接用第一张作为首帧；提示词里写明「参考图 N = 哪个主体（哪一款）」，并要求颜色、图案、Logo 和参考图完全一致；同一主体的几张图常是不同颜色，默认每个主体只交主图，镜头可以用 `ShotVisual.refs` 指定用哪几张（`prompting.shot_references` 统一决定，生成、看图检查共用）；画面描述里点名了几款颜色时带上这几款；参考图上限跟生成服务走（Seedance 2.x 9 张，其他 4 张），放不下时产品优先于人物；提示词要求款式结构（领型、帽子、拉链、口袋、缝线）照参考图，人物参考图只参考五官发型、不照搬衣服；`POST /projects/{id}/look/{code}/describe` 用看图模型按参考图写外观描述（不收费）；没有照片的主体可以用 `POST /projects/{id}/look/{code}/image` 生成一张纯色背景的定妆图（收费，需确认），作为该主体的参考图；写分镜后画面里出现产品、人物、物品的镜头默认用 AI 来源而不是素材库；渲染前体检提示「主体没有参考图」和「画面里有主体却用素材库」；AI 图片在服务支持时（Seedream 4.0 起）把这些图缩到 1536 宽作为参考图一起提交，模型不接受时（4xx，不扣费）去掉参考图重试；提示词里加一句保持外观一致的要求；看图检查也拿这些图对比。提示词跟随项目语言（中文项目用中文，其他用英文），模型不支持时提交前用大模型翻译（Provider 的 `prompt_languages`）。编辑器「完整提示词」页可以逐段改写并保存 `prompt_override`；`GET /projects/{id}/prompts` 同时返回 `prompting.review_fingerprint()` 计算的 `review`，`POST /projects/{id}/prompts/confirm` 保存当前确认指纹与时间，提示词相关字段改变后确认自动失效；该标记供人核对，不阻止生成。
 4. **生成**（`services/visuals.py`）：可以先出关键帧再图生视频、一次生成多条、按草稿 / 成片分辨率生成；首尾帧衔接（可选）用上一个 AI 镜头的最后一帧作首帧；配音超过模型一段的上限时分段续生成再拼接。每次生成记一条版本（`Take`），收费前检查费用上限。
 5. **检查**（`services/inspect.py`，需要看图模型）：生成结果按切题程度和主体一致性打分，多条时选最好的；素材库候选按切题排序、标出水印和文字；成片档渲染后抽帧找瑕疵。
 6. **改写与补全**（`services/rewrite.py`）：单镜头按一句要求改写，老项目和短提示词一键补全，都不改文案、不收费。
 7. **渲染前体检**（`services/checkup.py`）：只读检查，渲染面板列出问题。
+
+8. **成片后的建议**（`api/routes/postproduction.py`，不自动应用）：渲染完成后编辑页自动调 `POST /projects/{id}/post-production/suggest`，独立尝试标题候选（`titles.suggest_titles`）和背景音乐候选（`music.search_bgm_candidates`），一项失败不阻断另一项。标题候选和片头副标题写入项目供确认，背景音乐只返回试听候选、不下载；用户在面板里点击标题后调用普通项目更新接口启用大标题/片头卡，点击音乐后调用 `POST /projects/{id}/bgm/download` 下载并设为 BGM。没有人工确认时不会修改画面文字或音轨。
 
 质量基准集（`shotwright bench`）用 `resources/bench/briefs.json` 里固定的五条诉求、横竖屏各跑一次，输出画面描述长度、衔接覆盖率、全片设定、自检剩余问题、响度、慢放定格占比、纯色占比等指标，并与上一次对比。
 
@@ -362,8 +502,8 @@ Base URL 误填成完整的 `/chat/completions` 地址时会自动纠正。
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
 | GET | `/providers`、`/voices?language=`、`/voices?provider=` | 服务状态、可选声音（Edge 按语言，其他配音服务按服务） |
-| GET | `/settings` | 设置页：默认服务、代理、各服务填写的值（密钥只返回后 4 位） |
-| PUT | `/settings/providers/{kind}/{id}`、`/settings/defaults`、`/settings/app` | 改一个服务的配置（空字符串删除该项）、默认服务、代理；写回 `config.toml` 并立即生效 |
+| GET | `/settings` | 设置页：默认服务、代理、图片/视频分析 Provider 与本地限制状态、各服务填写的值（密钥只返回后 4 位） |
+| PUT | `/settings/providers/{kind}/{id}`、`/settings/defaults`、`/settings/app` | 改一个服务的配置（空字符串删除该项）、默认服务、代理、图片/视频分析 Provider、仅本地分析和视频口播转写开关；写回 `config.toml` 并立即生效 |
 | POST | `/settings/providers/{kind}/{id}/test` | 测试连接（不提交收费任务） |
 | GET / POST | `/projects/{id}/transcripts/{asset}` | 剪辑页：查看 / 开始识别原片里的人声（后台进行，完成时带语气词下标） |
 | POST | `/projects/{id}/transcripts/{asset}/retakes` | AI 去口误：返回重说、说一半放弃的句子里所有词的下标 |
@@ -401,6 +541,10 @@ Base URL 误填成完整的 `/chat/completions` 地址时会自动纠正。
 | POST | `/projects/{id}/bgm/download` | 下载选中的背景音乐整首并登记为素材 |
 | POST | `/projects/{id}/assets` | 上传图片、视频或音频 |
 | GET | `/projects/{id}/assets/{asset}` | 读取素材文件 |
+| POST | `/materials/analyze` | 新建视频前分析图片/视频画面（一次最多 20 个文件；返回结构化结果、可修改文本和缓存命中标记，不建项目、不保存原文件） |
+| GET | `/projects/{id}/prompts` | 每个镜头自动拼好的完整提示词，以及当前提示词确认状态 `review` |
+| POST | `/projects/{id}/prompts/confirm` | 确认当前完整提示词并记录指纹；之后相关字段变化时确认自动失效 |
+| POST | `/projects/{id}/post-production/suggest` | 成片后的标题候选与 BGM 试听推荐；只写入标题候选，不应用标题、不下载 BGM |
 | POST | `/projects/{id}/renders` | 提交渲染任务；`{"confirm_charge": true}` 时允许为缺画面的 AI 镜头收费生成；`{"quality": "draft"}` 是草稿档 |
 | POST | `/renders/{job}/cancel` | 取消渲染（会终止正在运行的 FFmpeg） |
 | GET | `/renders/{job}`、`/projects/{id}/renders` | 任务进度、历史渲染 |

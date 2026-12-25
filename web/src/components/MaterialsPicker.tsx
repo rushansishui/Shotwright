@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../messages";
 import type { MaterialKind, MaterialRole, VideoType } from "../types";
@@ -10,6 +11,8 @@ export interface PendingMaterial {
   kind: MaterialKind;
   role: MaterialRole;
   note: string;
+  /** 看图模型给出的素材内容说明，用户可以修改。 */
+  analysis: string;
 }
 
 const ROLES: Record<MaterialKind, MaterialRole[]> = {
@@ -64,6 +67,8 @@ function Preview({ item }: { item: PendingMaterial }) {
 }
 
 interface MaterialsPickerProps {
+  analyzing: boolean;
+  setAnalyzing: (active: boolean) => void;
   items: PendingMaterial[];
   onChange: (items: PendingMaterial[]) => void;
   videoType: VideoType | null;
@@ -71,11 +76,14 @@ interface MaterialsPickerProps {
 }
 
 /** 新建视频时上传素材：图片、视频、音频，每个选好用途，可以写一句说明。 */
-export function MaterialsPicker({ items, onChange, videoType, disabled }: MaterialsPickerProps) {
-  const { t } = useI18n();
+export function MaterialsPicker({ analyzing, setAnalyzing, items, onChange, videoType, disabled }: MaterialsPickerProps) {
+  const { t, lang } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [skipped, setSkipped] = useState(0);
+  const [analysisError, setAnalysisError] = useState("");
+  const visualItems = items.filter((item) => item.kind !== "audio");
+  const pendingAnalysis = visualItems.filter((item) => !item.analysis.trim());
 
   function add(files: File[]) {
     const next = [...items];
@@ -86,13 +94,52 @@ export function MaterialsPicker({ items, onChange, videoType, disabled }: Materi
         rejected += 1;
         continue;
       }
-      next.push({ key: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`, file, kind, role: defaultRole(kind, videoType), note: "" });
+      next.push({
+        key: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        kind,
+        role: defaultRole(kind, videoType),
+        note: "",
+        analysis: "",
+      });
     }
     setSkipped(rejected);
     onChange(next);
   }
 
   const patch = (key: string, change: Partial<PendingMaterial>) => onChange(items.map((item) => (item.key === key ? { ...item, ...change } : item)));
+
+  async function analyze() {
+    if (!pendingAnalysis.length) return;
+    setAnalyzing(true);
+    setAnalysisError("");
+    try {
+      const result = await api.analyzeMaterials(
+        pendingAnalysis.map((item) => item.file),
+        lang === "zh" ? "zh-CN" : "en-US",
+      );
+      const byKey = new Map<string, { ok: boolean; summary?: string; error?: string }>();
+      result.items.forEach((entry, index) => {
+        const item = pendingAnalysis[index];
+        if (item) byKey.set(item.key, entry);
+      });
+      const errors: string[] = [];
+      onChange(
+        items.map((item) => {
+          const entry = byKey.get(item.key);
+          if (!entry) return item;
+          if (entry.ok && entry.summary) return { ...item, analysis: entry.summary };
+          errors.push(`${item.file.name}：${entry.error || t("materials.analyzeFailed")}`);
+          return item;
+        }),
+      );
+      if (errors.length) setAnalysisError(errors.join("；"));
+    } catch (exc) {
+      setAnalysisError((exc as Error).message);
+    } finally {
+      setAnalyzing(false);
+    }
+  }
 
   return (
     <div className="field materials">
@@ -123,6 +170,7 @@ export function MaterialsPicker({ items, onChange, videoType, disabled }: Materi
         <span className="muted small">{t("materials.types")}</span>
       </button>
       <input
+        disabled={disabled}
         ref={input}
         type="file"
         multiple
@@ -135,6 +183,20 @@ export function MaterialsPicker({ items, onChange, videoType, disabled }: Materi
         }}
       />
       {skipped > 0 && <p className="hint warn small">{t("materials.skipped", { n: skipped, max: MAX_MATERIALS })}</p>}
+      {visualItems.length > 0 && (
+        <div className="row">
+          <button
+            type="button"
+            className="btn small"
+            disabled={disabled || analyzing || !pendingAnalysis.length}
+            onClick={() => void analyze()}
+          >
+            {analyzing ? t("materials.analyzing") : t("materials.analyze")}
+          </button>
+          <span className="muted small">{t("materials.analysisHint")}</span>
+        </div>
+      )}
+      {analysisError && <p role="alert" className="hint warn small">{analysisError}</p>}
       {items.length > 0 && (
         <ul className="materials-list">
           {items.map((item, index) => (
@@ -174,6 +236,18 @@ export function MaterialsPicker({ items, onChange, videoType, disabled }: Materi
                     onChange={(e) => patch(item.key, { note: e.target.value })}
                   />
                 </div>
+                {item.kind !== "audio" && (
+                  <textarea
+                    className="input"
+                    rows={2}
+                    maxLength={800}
+                    aria-label={t("materials.analysisLabel")}
+                    placeholder={t("materials.analysisPlaceholder")}
+                    value={item.analysis}
+                    disabled={disabled}
+                    onChange={(e) => patch(item.key, { analysis: e.target.value })}
+                  />
+                )}
               </div>
               <button
                 type="button"
