@@ -16,3 +16,9 @@
 - 母版与批次见 `tests/test_studio.py` 和 `web/e2e/studio-regression.spec.ts`。
 - 实现入口及请求示例见 [SKU 母版接口](../examples/opc/README.md#首批-sku-母版接口)。现有双语变体夹具覆盖实际 FFmpeg 输出与改单镜复用，新增回归覆盖 SKU 修订、品牌快照、受保护镜头、CLI 离线渲染，以及跨 Store 的并发重试和中断恢复。
 - 审核接口见 [商品透明层与成片审核](../examples/opc/README.md#商品透明层与成片审核)。
+
+## 算力与扩展验证顺序
+
+1. 按[设备矩阵](ADAPTIVE_COMPUTE_PLAN.md)先验证无独显基础流程，逐任务填入[基准记录](../BENCHMARK.md#算力与复用验证)。
+2. 有可复现实测后，再验证执行方式选择、断网和资源不足时的提示及恢复。
+3. 用一个可选适配器验证[兼容性目标](PROVIDERS.md#可选扩展的兼容性目标)，先覆盖缺失与禁用，再验证正常接入。
