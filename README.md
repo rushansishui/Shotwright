@@ -268,6 +268,7 @@ AI 视频（Seedance）和 AI 图片（Seedream）与豆包同属火山方舟，
 - [渲染基准](BENCHMARK.md)：改一个镜头只重渲一个镜头的实测数据与复现方式
 - [创作与剪辑功能](docs/FEATURES.md)（含边界情况）
 - [参与开发](CONTRIBUTING.md)：环境、测试、改动规范
+- [公共版任务清单](docs/BACKLOG.md)与[验收要求](docs/REQUIREMENTS.md)
 - [路线图](docs/ROADMAP.md)
 - [参考 MoneyPrinterTurbo 的移植清单](docs/PORTING.md)
 - [如何新增一个 Provider](docs/PROVIDERS.md)

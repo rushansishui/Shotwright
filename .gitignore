@@ -31,3 +31,22 @@ Thumbs.db
 *.tsbuildinfo
 config.toml.*
 storage/e2e-projects/
+
+# Local-only material
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.p12
+*.pfx
+*.key
+/private/
+/customer-data/
+/shotwright_pro/
+Shotwright-Commercial/
+PRODUCT_PLAN.md
+PRODUCT_STRATEGY.md
+COMMERCIALIZATION.md
+COMPETITIVE_ANALYSIS.md
+GAP_ANALYSIS.md
+CODE_BASELINE.md
