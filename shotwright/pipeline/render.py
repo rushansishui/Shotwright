@@ -365,8 +365,10 @@ class Renderer:
             return
         changed: dict[str, tuple[list[str], str | None, list]] = {}
         indices = {
-            shot.id: index for index, shot in enumerate(project.shots)
-            if not shot.visual.locked and shot.visual.mode in ("stock", "ai", "image")
+            shot.id: index
+            for index, shot in enumerate(project.shots)
+            if not shot.visual.locked
+            and shot.visual.mode in ("stock", "ai", "image")
             and not self._has_visual(project, shot)
         }
         # 每个任务使用独立快照，只有调度线程合并素材和镜头状态。
@@ -385,8 +387,12 @@ class Renderer:
                 return snapshot, warning
             try:
                 visuals.refresh_candidates(
-                    self.store, self.settings, snapshot, shot,
-                    confirm_charge=self.allow_paid, quality=self.quality,
+                    self.store,
+                    self.settings,
+                    snapshot,
+                    shot,
+                    confirm_charge=self.allow_paid,
+                    quality=self.quality,
                 )
             except ProviderError as exc:
                 if not shot.visual.terms:

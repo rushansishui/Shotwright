@@ -64,8 +64,9 @@ _SCRIPTS = {
 
 def _screen_language(project: Project) -> list[CheckIssue]:
     target = languages.normalize(project.language).split("-")[0]
-    allowed = {"zh": {"han"}, "ja": {"han", "kana"}, "ko": {"ko", "han"},
-               "ru": {"ru"}, "th": {"th"}}.get(target, {"latin"})
+    allowed = {"zh": {"han"}, "ja": {"han", "kana"}, "ko": {"ko", "han"}, "ru": {"ru"}, "th": {"th"}}.get(
+        target, {"latin"}
+    )
     issues = []
 
     def check(field: str, text: str, n: int | None = None) -> None:
@@ -79,16 +80,25 @@ def _screen_language(project: Project) -> list[CheckIssue]:
             # 混排品牌名、SKU 和单位常见，只在整段都是拉丁文字时提示。
             if script == "latin" and (
                 any(re.search(_SCRIPTS[key], text) for key in allowed)
-                or len(re.findall(pattern, text)) < 4 or text.isupper() or any(c.isdigit() for c in text)
+                or len(re.findall(pattern, text)) < 4
+                or text.isupper()
+                or any(c.isdigit() for c in text)
             ):
                 continue
             start = max(0, match.start() - 12)
-            excerpt = ("…" if start else "") + text[start:start + 48] + ("…" if len(text) > start + 48 else "")
+            excerpt = (
+                ("…" if start else "") + text[start : start + 48] + ("…" if len(text) > start + 48 else "")
+            )
             location = f"镜头 {n} " if n else ""
             params = {"field": field, "text": excerpt, "language": project.language, "n": n or 0}
-            issues.append(CheckIssue(
-                "screen_language", f"{location}{field}可能与目标语言 {project.language} 不符：{excerpt}", n, params
-            ))
+            issues.append(
+                CheckIssue(
+                    "screen_language",
+                    f"{location}{field}可能与目标语言 {project.language} 不符：{excerpt}",
+                    n,
+                    params,
+                )
+            )
             break
 
     titles = project.titles

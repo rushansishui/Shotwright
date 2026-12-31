@@ -236,11 +236,21 @@ def test_whole_video_and_scene_sampling(settings, tmp_path, monkeypatch):
 
     settings.defaults["llm"] = "material-vision-fake"
     clip = tmp_path / "cut.mp4"
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "color=black:s=160x120:r=10:d=1",
-        "-f", "lavfi", "-i", "color=white:s=160x120:r=10:d=1",
-        "-filter_complex", "concat=n=2:v=1:a=0", str(clip),
-    ])
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=160x120:r=10:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=white:s=160x120:r=10:d=1",
+            "-filter_complex",
+            "concat=n=2:v=1:a=0",
+            str(clip),
+        ]
+    )
     frames = _scene_frames(clip, tmp_path, 20)
     assert len(frames) == 2
     analyze_visual(settings, clip, kind="video")

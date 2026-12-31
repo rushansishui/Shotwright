@@ -19,7 +19,9 @@ from shotwright.providers.base import ConfigField, ProviderError, ProviderNotCon
 
 log = logging.getLogger("shotwright.llm")
 
-VISION_HELP = "用于素材分析和画面检查。百炼可填 qwen3-vl-plus。整段分析需要支持 video_url 的模型，留空会停用视觉分析。"
+VISION_HELP = (
+    "用于素材分析和画面检查。百炼可填 qwen3-vl-plus。整段分析需要支持 video_url 的模型，留空会停用视觉分析。"
+)
 OLLAMA_URL = "http://127.0.0.1:11434/v1"
 """Ollama 在本机默认监听的地址（OpenAI 兼容接口）。"""
 

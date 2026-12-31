@@ -284,14 +284,21 @@ class JobManager:
         try:
             progress(0, True)
             issues = inspect.inspect_final(
-                self.settings, folder / "video.mp4", [t["start"] for t in timings],
-                [t["duration"] for t in timings], progress=progress,
+                self.settings,
+                folder / "video.mp4",
+                [t["start"] for t in timings],
+                [t["duration"] for t in timings],
+                progress=progress,
             )
             warnings = list(result["warnings"])
             for item in issues:
                 warnings.append(f"成片检查：镜头 {item['shot']}：{'；'.join(item['issues'])}")
-            updated = {**result, "inspection": issues, "warnings": warnings,
-                       "inspection_state": "partial" if failed else "done"}
+            updated = {
+                **result,
+                "inspection": issues,
+                "warnings": warnings,
+                "inspection_state": "partial" if failed else "done",
+            }
         except Exception:
             log.exception("成片 %s 后台核查失败", job.id)
             updated = {**result, "inspection_state": "failed"}

@@ -101,14 +101,18 @@ def test_language_version_shares_visuals(store, settings, tmp_path):
 
 
 def test_localize_screen_titles(store):
-    project = store.create(Project(title="冬季", shots=[Shot(text="你好", title="冬日开场"), Shot(title="展示")]))
+    project = store.create(
+        Project(title="冬季", shots=[Shot(text="你好", title="冬日开场"), Shot(title="展示")])
+    )
     project.titles.headline.text = "主标题"
     project.titles.intro.text = "片头"
     project.titles.intro.subtitle = "副标题"
     store.save(project)
     version = localize.create_language_version(store, FakeLLM(), project, "en-US")
     assert [shot.title for shot in version.shots] == ["Winter", "Winter"]
-    assert version.titles.headline.text == version.titles.intro.text == version.titles.intro.subtitle == "Winter"
+    assert (
+        version.titles.headline.text == version.titles.intro.text == version.titles.intro.subtitle == "Winter"
+    )
     assert store.load(project.id).shots[0].title == "冬日开场"
 
 
@@ -125,7 +129,11 @@ def test_visible_text_language_check(settings):
     project.overlays = [Overlay(text="立即购买"), Overlay(text="¥99"), Overlay(text="隐藏", enabled=False)]
 
     def flags():
-        return [(i.shot, i.params["field"]) for i in check_project(project, settings) if i.code == "screen_language"]
+        return [
+            (i.shot, i.params["field"])
+            for i in check_project(project, settings)
+            if i.code == "screen_language"
+        ]
 
     assert flags() == [(None, "片头副标题"), (None, "叠加文字 1"), (1, "小标题"), (2, "字幕")]
     project.subtitle.enabled = False

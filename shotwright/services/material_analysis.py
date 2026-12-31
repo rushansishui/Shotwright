@@ -167,11 +167,22 @@ def _scene_frames(path: Path, work: Path, duration: float) -> list[Path]:
         f"select='eq(n,0)+gte(t-prev_selected_t,{interval})"
         f"+gt(scene,0.3)*gte(t-prev_selected_t,{interval / 2})'"
     )
-    run_ffmpeg([
-        "-i", str(path), "-map", "0:v:0", "-an", "-vf",
-        f"setpts=PTS-STARTPTS,scale=768:-2,{selection}",
-        "-fps_mode", "vfr", "-frames:v", "24", str(work / "scene-%03d.jpg"),
-    ])
+    run_ffmpeg(
+        [
+            "-i",
+            str(path),
+            "-map",
+            "0:v:0",
+            "-an",
+            "-vf",
+            f"setpts=PTS-STARTPTS,scale=768:-2,{selection}",
+            "-fps_mode",
+            "vfr",
+            "-frames:v",
+            "24",
+            str(work / "scene-%03d.jpg"),
+        ]
+    )
     frames = sorted(work.glob("scene-*.jpg"))
     if not frames:
         raise MediaError("没有提取到视频画面")
@@ -219,8 +230,7 @@ def analyze_visual(
                     if not hasattr(llm, "see_video"):
                         raise ProviderError("当前服务不支持整段视频，请关闭短视频整段分析或切换服务")
                     prompt = ANALYSIS_PROMPT.format(
-                        source="请按时间顺序分析整段视频",
-                        language=languages.get(language).prompt_name
+                        source="请按时间顺序分析整段视频", language=languages.get(language).prompt_name
                     )
                     reply = llm.see_video(prompt, path)
                     return _finish_analysis(settings, path, language, reply, cache_path, transcribe)

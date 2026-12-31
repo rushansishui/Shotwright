@@ -1288,9 +1288,13 @@ def test_final_video_ready_while_inspection_blocks(store, settings, monkeypatch)
 
     monkeypatch.setattr(inspect, "vision_llm", lambda settings: object())
     monkeypatch.setattr(inspect, "inspect_final", check)
-    project = store.create(Project(voice=VoiceSettings(provider="silent"), shots=[
-        Shot(text="测试。", visual=ShotVisual(mode="color"))
-    ], loudness=None))
+    project = store.create(
+        Project(
+            voice=VoiceSettings(provider="silent"),
+            shots=[Shot(text="测试。", visual=ShotVisual(mode="color"))],
+            loudness=None,
+        )
+    )
     jobs = JobManager(store, settings)
     try:
         job = jobs.submit(project.id)
