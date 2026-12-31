@@ -84,6 +84,7 @@ export function ShotCard(props: {
   /** 配置了大模型时可以让 AI 改写这个镜头的画面。 */
   canRewrite?: boolean;
   onRewrite?: (instruction: string) => void;
+  onUploadRef: (file: File, refs: string[]) => void;
   onUpload: (file: File) => void;
   onMove: (delta: number) => void;
   onInsert: () => void;
@@ -216,12 +217,17 @@ export function ShotCard(props: {
     const named = subjects.filter((s) => new RegExp(`(^|[^A-Za-z0-9_])${s.code}(?![A-Za-z0-9_])`).test(text));
     return named.length ? named : subjects;
   })();
-  const refChoices = refSubjects.flatMap((s) => (s.images ?? []).filter((id) => project.assets[id]).map((id) => ({ id, subject: s })));
   const customRefs = (visual.refs ?? []).filter((id) => project.assets[id]);
-  const activeRefs = customRefs.length ? customRefs : refSubjects.map((s) => (s.images ?? []).find((id) => project.assets[id])!).filter(Boolean);
+  const manual = visual.refs_manual || customRefs.length > 0;
+  const libraryRefs = project.references.filter((r) => r.enabled && ["product", "person"].includes(r.role)).map((r) => r.asset_id);
+  const defaults = refSubjects.map((s) => s.images?.[0] ?? "");
+  const activeRefs = [...new Set(manual ? customRefs : [...defaults, ...libraryRefs])]
+    .filter((id) => project.assets[id]?.kind === "image");
+  const refChoices = [...new Set([...activeRefs, ...refSubjects.flatMap((s) => s.images ?? []), ...Object.keys(project.assets)])]
+    .filter((id) => project.assets[id]?.kind === "image");
   const toggleRef = (id: string) => {
     const next = activeRefs.includes(id) ? activeRefs.filter((other) => other !== id) : [...activeRefs, id];
-    props.onUpdate({ visual: { refs: next } });
+    props.onUpdate({ visual: { refs: next, refs_manual: true } });
   };
   const emptyHint: Partial<Record<VisualMode, string>> = {
     stock: t("shot.empty.stock"),
@@ -595,12 +601,13 @@ export function ShotCard(props: {
           </div>
         )}
 
-        {refChoices.length > 1 && (
+        {(visual.mode === "ai" || isImage) && (
           <div className="first-frame shot-refs">
             <span className="label">{t("shot.refs")}</span>
             <div className="candidates small" role="group" aria-label={t("shot.refsLabel")}>
-              {refChoices.map(({ id, subject }) => {
-                const label = subject.image_labels?.[id];
+              {refChoices.map((id) => {
+                const subject = project.look?.subjects.find((s) => s.images?.includes(id));
+                const label = subject?.image_labels?.[id];
                 const on = activeRefs.includes(id);
                 return (
                   <button
@@ -608,20 +615,29 @@ export function ShotCard(props: {
                     key={id}
                     aria-pressed={on}
                     className={`candidate ref ${on ? "on" : ""}`}
-                    disabled={visual.locked || props.busy}
+                    disabled={visual.locked || props.busy || (!on && activeRefs.length >= 10)}
                     onClick={() => toggleRef(id)}
-                    title={`${subject.code} ${subject.name}${label ? ` · ${label}` : ""}`}
+                    title={subject ? `${subject.code} ${subject.name}` : project.assets[id].filename}
                   >
                     <Thumb project={project} assetId={id} color={visual.color} className="candidate-media" />
-                    <span className="ref-tag">{label || subject.code}</span>
+                    <span className="ref-tag">{label || subject?.code || project.assets[id].filename.slice(0, 6)}</span>
                   </button>
                 );
               })}
             </div>
             <span className="muted small">
-              {customRefs.length ? t("shot.refsCustom") : t("shot.refsDefault")}
-              {customRefs.length > 0 && (
-                <button type="button" className="link-btn" disabled={visual.locked || props.busy} onClick={() => props.onUpdate({ visual: { refs: [] } })}>
+              <label className="btn small ghost">
+                {t("shot.addRef")}
+                <input hidden type="file" accept="image/*" disabled={visual.locked || props.busy || activeRefs.length >= 10}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) props.onUploadRef(file, activeRefs);
+                  }} />
+              </label>
+              {activeRefs.length}/10 · {manual ? t("shot.refsCustom") : t("shot.refsDefault")}
+              {manual && (
+                <button type="button" className="link-btn" disabled={visual.locked || props.busy} onClick={() => props.onUpdate({ visual: { refs: [], refs_manual: false } })}>
                   {t("shot.refsReset")}
                 </button>
               )}

@@ -94,7 +94,7 @@ export function Editor({ projectId, onOrigin }: { projectId: string; onOrigin?: 
   /** 简洁模式：每个镜头只留「换一个、重做、改这句」，其余收进「更多」。 */
   const [simple, setSimple] = useState(() => loadSimple());
   /** 一键生成正在处理的镜头，在镜头卡片上显示"生成中"。 */
-  const [batchCurrent, setBatchCurrent] = useState<string | null>(null);
+  const [batchCurrent, setBatchCurrent] = useState<string[]>([]);
   /** 剪辑里导入的任务：返回剪辑页，顶部导航高亮「剪辑」。 */
   const isCut = !!project && (project.origin === "cut" || project.shots.some((s) => s.speech === "original"));
   useEffect(() => {
@@ -405,7 +405,7 @@ export function Editor({ projectId, onOrigin }: { projectId: string; onOrigin?: 
             setError={setError}
           />
           {reviewing ? (
-            <ReviewBoard project={project} run={run} busy={(shotId) => shotId in busy || shotId === batchCurrent} />
+            <ReviewBoard project={project} run={run} busy={(shotId) => shotId in busy || batchCurrent.includes(shotId)} />
           ) : view === "board" ? (
             <BoardTable
               project={project}
@@ -460,7 +460,7 @@ export function Editor({ projectId, onOrigin }: { projectId: string; onOrigin?: 
                 shot={shot}
                 index={index}
                 active={index === activeIndex}
-                busy={shot.id in busy || shot.id === batchCurrent}
+                busy={shot.id in busy || batchCurrent.includes(shot.id)}
                 busySeconds={shot.id in busy ? Math.max(0, Math.round((now - busy[shot.id]) / 1000)) : 0}
                 queued={queued.has(shot.id)}
                 aiVideo={aiVideo}
@@ -481,6 +481,10 @@ export function Editor({ projectId, onOrigin }: { projectId: string; onOrigin?: 
                 }
                 canRewrite={!!llm}
                 onRewrite={(instruction) => run(() => api.rewriteShot(id, shot.id, instruction), shot.id)}
+                onUploadRef={(file, refs) => run(async () => {
+                  const asset = await api.upload(id, file);
+                  return api.updateShot(id, shot.id, { visual: { refs: [...refs, asset.id], refs_manual: true } });
+                }, shot.id)}
                 onUpload={(file) => uploadForShot(shot.id, file)}
                 onRemoveCandidate={(assetId) => run(() => api.removeCandidate(id, shot.id, assetId), shot.id)}
                 onMove={(delta) => moveShot(index, delta)}

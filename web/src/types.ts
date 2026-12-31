@@ -219,6 +219,7 @@ export interface ShotVisual {
   first_frame: string | null;
   /** 这个镜头用哪些主体参考图；为空时用各主体的主图（第一张）。 */
   refs?: string[];
+  refs_manual?: boolean;
   color: string;
   fit: FitMode;
   /** 铺满裁切时的取景中心，0–1。 */
@@ -583,6 +584,7 @@ export interface SettingsData {
   proxy: string;
   vision_provider: string;
   local_only_analysis: boolean;
+  whole_short_video: boolean;
   material_analysis_transcribe: boolean;
   vision_status: {
     provider: string;
@@ -604,6 +606,9 @@ export interface RenderResult {
   duration: number;
   warnings: string[];
   /** 成片抽帧检查发现的问题（配置了看图模型、成片档时才有）。 */
+  inspection_state?: "pending" | "running" | "done" | "partial" | "failed" | "skipped";
+  checked?: number;
+  timings: { start: number; duration: number }[];
   inspection?: { shot: number; issues: string[] }[];
   stages: { key: string; kind: string; reused: boolean; seconds: number }[];
 }
@@ -770,6 +775,7 @@ export interface GenerateJob {
   quality: "draft" | "final";
   estimate: number;
   current: string | null;
+  active?: string[];
   done: string[];
   failed: { shot_id: string; error: string }[];
   skipped: string[];

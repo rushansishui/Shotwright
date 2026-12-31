@@ -14,7 +14,8 @@ storage_dir = "storage/projects"
 # 渲染时为没有画面的镜头自动检索一次素材（AI 镜头需在渲染时勾选"收费生成"才会调用 AI）
 auto_fetch_visuals = true
 # 图片/视频分析专用 Provider（填 llm 类别里的 id，例如 "ollama"）。留空时跟随默认文字模型。
-# vision_provider = "ollama"
+# vision_provider = "qwen"  # 百炼需配置 API Key 和 vision_model，本地可选 ollama
+# whole_short_video = false  # 开启后发送含音轨的完整短 MP4（≤60 秒且 ≤7 MB）
 # 禁止把客户图片、视频帧和口播音频发给本机/内网以外的模型。开启后不满足会明确报错。
 # local_only_analysis = false
 # 分析视频时同时转写原声口播（需要可用的 ASR；local_only_analysis 开启时只允许本地/内网 ASR）。
@@ -26,6 +27,7 @@ auto_fetch_visuals = true
 # 默认允许本地开发端口；正式部署时留空即可。
 # cors_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
 # 同时在跑的并发上限。几个项目一起「一键生成」时，超过上限的会排队，不会一起猛打收费接口。
+# shot_concurrency = 3        # 每条视频同时生成的镜头数；设置项目预算时逐镜检查费用
 # ai_concurrency = 4           # 同时调用 AI 视频 / 图片服务的个数
 # asr_concurrency = 1          # 同时在本机做语音识别的个数（faster-whisper 吃 CPU）
 # 用户导入字体的存放目录；留空时用内置的 resources/fonts

@@ -63,6 +63,10 @@ def reference_images(store: ProjectStore, project: Project, shot: Shot) -> list[
             result.append(
                 (f"{name}（{ref.label}）" if ref.label else name, store.asset_path(project, ref.asset_id))
             )
+        elif shot.visual.refs_manual:
+            result.append((ref.label or "参考图", store.asset_path(project, ref.asset_id)))
+    if shot.visual.refs_manual:
+        return result[:MAX_REFERENCES]
     for ref in project.references:
         if not ref.enabled or ref.role not in ("product", "person"):
             continue
@@ -224,12 +228,16 @@ FINAL_PROMPT = """下面 {n} 张图是一条成片里按顺序截取的画面，
 FRAMES_PER_CALL = 6
 
 
-def inspect_final(settings: Settings, video: Path, starts: list[float], durations: list[float]) -> list[dict]:
+def inspect_final(
+    settings: Settings, video: Path, starts: list[float], durations: list[float], *, progress=None
+) -> list[dict]:
     """成片抽帧检查：每个镜头取中间一帧，交给看图模型找手指、面部、乱码文字等瑕疵。
 
     返回 [{"shot": 镜头序号, "issues": [...]}]，只包含有问题的镜头。没有配置看图模型时返回空列表。
     """
     llm = vision_llm(settings)
+    if progress and llm is None:
+        raise ProviderError("视觉模型不可用")
     if llm is None or not starts:
         return []
     found: list[dict] = []
@@ -244,10 +252,17 @@ def inspect_final(settings: Settings, video: Path, starts: list[float], duration
             try:
                 reply = llm.see(FINAL_PROMPT.format(n=len(batch), first=offset + 1), batch)
                 match = re.search(r"\{.*\}", reply, re.DOTALL)
-                items = json.loads(match.group(0)).get("items", []) if match else []
+                parsed = json.loads(match.group(0)) if match else None
+                if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
+                    raise ValueError("缺少核查结果")
+                items = parsed["items"]
             except (ProviderError, ValueError) as exc:
                 log.warning("成片抽帧检查失败：%s", exc)
+                if progress:
+                    progress(offset + len(batch), False)
                 continue
+            if progress:
+                progress(offset + len(batch), True)
             for item in items:
                 try:
                     shot = offset + int(item.get("index"))

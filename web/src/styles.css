@@ -4054,3 +4054,23 @@ li.missing .readiness-mark {
   width: 100%;
   height: 30px;
 }
+
+.creation-modes {
+  display: flex;
+  justify-content: center;
+  gap: 1.5rem;
+  margin: 1rem auto 0;
+}
+.creation-modes a {
+  color: inherit;
+  text-decoration: none;
+  padding: .5rem .25rem;
+  border-bottom: 3px solid transparent;
+}
+.creation-modes a[aria-current], .creation-modes a:hover {
+  color: #bc2020;
+  border-color: currentColor;
+}
+.creation-modes a[aria-current] {
+  font-weight: 700;
+}

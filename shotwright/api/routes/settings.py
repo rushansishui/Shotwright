@@ -54,6 +54,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             "proxy": settings.proxy or "",
             "vision_provider": settings.vision_provider,
             "local_only_analysis": settings.local_only_analysis,
+            "whole_short_video": settings.whole_short_video,
             "material_analysis_transcribe": settings.material_analysis_transcribe,
             "vision_status": vision_status(settings),
             "defaults": {kind: settings.default_provider(kind) for kind in PROVIDER_KINDS},
@@ -108,6 +109,8 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             values["vision_provider"] = vision_provider or None
         if body.local_only_analysis is not None:
             values["local_only_analysis"] = body.local_only_analysis
+        if body.whole_short_video is not None:
+            values["whole_short_video"] = body.whole_short_video
         if body.material_analysis_transcribe is not None:
             values["material_analysis_transcribe"] = body.material_analysis_transcribe
         try:
@@ -119,6 +122,8 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         settings.vision_provider = vision_provider
         if body.local_only_analysis is not None:
             settings.local_only_analysis = body.local_only_analysis
+        if body.whole_short_video is not None:
+            settings.whole_short_video = body.whole_short_video
         if body.material_analysis_transcribe is not None:
             settings.material_analysis_transcribe = body.material_analysis_transcribe
         return read_settings()

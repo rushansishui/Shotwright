@@ -136,6 +136,7 @@ class VisualPatch(_Body):
     """多选：在选中的素材之后依次播放的其他素材（按顺序）；传空列表取消多选。"""
     first_frame: str | None = None
     refs: list[str] | None = Field(None, max_length=MAX_SUBJECT_IMAGES)
+    refs_manual: bool | None = None
     """这个镜头用哪些主体参考图；传空列表恢复默认（各主体的主图）。"""
     clear_first_frame: bool = False
     """为真时取消首帧，改为纯文字生成视频。"""
@@ -380,6 +381,7 @@ class AppSettings(_Body):
     """图片/视频分析专用 Provider；空字符串跟随默认文字模型，不传则保持原设置。"""
     local_only_analysis: bool | None = None
     """只允许本机/内网 Provider 分析图片/视频；不传则保持原设置。"""
+    whole_short_video: bool | None = None
     material_analysis_transcribe: bool | None = None
     """分析视频时是否同时做口播转写；不传则保持原设置。"""
 

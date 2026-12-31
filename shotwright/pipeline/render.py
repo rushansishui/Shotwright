@@ -41,7 +41,7 @@ from shotwright.media.ffmpeg import (
 )
 from shotwright.media.grades import GRADE_VERSION, grade_filter
 from shotwright.providers.base import ProviderError
-from shotwright.services import visuals
+from shotwright.services import batch, visuals
 
 from .metadata import tag_video
 from .render_types import (
@@ -156,6 +156,7 @@ class Renderer:
         """草稿档用快速编码参数，成片档用正常质量。"""
         self.settings = settings
         self._progress = progress or (lambda value, message: None)
+        self.defer_inspection = False
         self._cancel = cancel or threading.Event()
         self.stages: list[StageRecord] = []
         self.warnings: list[str] = []
@@ -276,9 +277,17 @@ class Renderer:
             srt_path.write_text(subs.to_srt(cues), encoding="utf-8")
         info = probe(video_path)
         inspection: list[dict] = []
-        if self.quality == "final":
+        inspection_state = "skipped"
+        if self.quality == "final" and self.defer_inspection:
+            from shotwright.services.inspect import vision_llm
+
+            if vision_llm(self.settings) is not None:
+                inspection_state = "pending"
+        elif self.quality == "final":
             self._report(0.97, "成片抽帧检查")
             inspection = self._inspect(video_path, timings)
+            if inspection:
+                inspection_state = "done"
         result = RenderResult(
             render_id=render_id,
             project_id=project.id,
@@ -290,9 +299,10 @@ class Renderer:
             stages=self.stages,
             warnings=self.warnings,
             inspection=inspection,
+            inspection_state=inspection_state,
             project_snapshot=project,
         )
-        write_json(output_dir / "render.json", result.to_dict())
+        write_json(output_dir / "render.json", {**result.to_dict(), "created_at": time.time()})
         self.store.invalidate_summary(project.id)
         self._report(1.0, "完成")
         return result
@@ -354,32 +364,60 @@ class Renderer:
         if not self.settings.auto_fetch_visuals:
             return
         changed: dict[str, tuple[list[str], str | None, list]] = {}
-        for index, shot in enumerate(project.shots):
-            visual = shot.visual
-            if (
-                visual.locked
-                or visual.mode not in ("stock", "ai", "image")
-                or self._has_visual(project, shot)
-            ):
-                continue
+        indices = {
+            shot.id: index
+            for index, shot in enumerate(project.shots)
+            if not shot.visual.locked
+            and shot.visual.mode in ("stock", "ai", "image")
+            and not self._has_visual(project, shot)
+        }
+        # 每个任务使用独立快照，只有调度线程合并素材和镜头状态。
+        snapshot_lock = threading.Lock()
+        # 多个镜头可能命中同一检索缓存和下载文件。
+        stock_lock = threading.Lock()
+
+        def generate(shot_id: str) -> tuple[Project, str]:
+            with snapshot_lock:
+                snapshot = project.model_copy(deep=True)
+            shot = snapshot.shot(shot_id)
+            warning = ""
+            if shot.visual.mode == "stock":
+                with stock_lock:
+                    visuals.refresh_candidates(self.store, self.settings, snapshot, shot)
+                return snapshot, warning
             try:
-                try:
-                    visuals.refresh_candidates(
-                        self.store,
-                        self.settings,
-                        project,
-                        shot,
-                        confirm_charge=self.allow_paid,
-                        quality=self.quality,
-                    )
-                except ProviderError as exc:
-                    if visual.mode == "stock" or not visual.terms:
-                        raise
-                    visuals.fetch_stock_candidates(self.store, self.settings, project, shot)
-                    self.warnings.append(f"镜头 {index + 1} 的 AI 画面没有生成（{exc}），已改用素材检索")
-                changed[shot.id] = (list(visual.candidates), visual.selected, list(visual.takes))
+                visuals.refresh_candidates(
+                    self.store,
+                    self.settings,
+                    snapshot,
+                    shot,
+                    confirm_charge=self.allow_paid,
+                    quality=self.quality,
+                )
             except ProviderError as exc:
-                self.warnings.append(f"镜头 {index + 1} 没有拿到素材，已使用纯色画面：{exc}")
+                if not shot.visual.terms:
+                    raise
+                with stock_lock:
+                    visuals.fetch_stock_candidates(self.store, self.settings, snapshot, shot)
+                warning = f"镜头 {indices[shot_id] + 1} 的 AI 画面没有生成（{exc}），已改用素材检索"
+            return snapshot, warning
+
+        for sid, future in batch.schedule_shots(
+            project, self.settings, list(indices), generate, self._cancel.is_set, []
+        ):
+            try:
+                snapshot, warning = future.result()
+            except ProviderError as exc:
+                self.warnings.append(f"镜头 {indices[sid] + 1} 没有拿到素材，已使用纯色画面：{exc}")
+                continue
+            if warning:
+                self.warnings.append(warning)
+            with snapshot_lock:
+                for asset_id, asset in snapshot.assets.items():
+                    project.assets.setdefault(asset_id, asset)
+                visual = snapshot.shot(sid).visual
+                project.shot(sid).visual = visual
+                changed[sid] = (list(visual.candidates), visual.selected, list(visual.takes))
         if not changed:
             return
         with self.store.lock(project.id):

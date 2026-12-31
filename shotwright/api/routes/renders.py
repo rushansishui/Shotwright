@@ -87,7 +87,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             for child in directory.iterdir():
                 data = read_json(child / "render.json")
                 if data:
-                    finished.append({**data, "created_at": child.stat().st_mtime})
+                    finished.append({**data, "created_at": data.get("created_at", child.stat().st_mtime)})
         finished.sort(key=lambda item: item["created_at"], reverse=True)
         return {"jobs": [j.to_dict() for j in jobs.list(project_id)], "renders": finished}
 

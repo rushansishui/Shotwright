@@ -13,7 +13,7 @@ from pathlib import Path
 from shotwright.config import Settings
 from shotwright.core import languages
 from shotwright.core.store import read_json, sha256_file, write_json
-from shotwright.media.ffmpeg import MediaError, extract_frame, probe
+from shotwright.media.ffmpeg import MediaError, extract_frame, probe, run_ffmpeg
 from shotwright.providers import registry
 from shotwright.providers.base import ProviderError
 from shotwright.services import inspect as inspect_service
@@ -30,7 +30,7 @@ ANALYSIS_VERSION = "2"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic"}
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
 
-ANALYSIS_PROMPT = """你是视频素材分析员。下面 {count} 张图来自用户上传的一份{kind}素材{frames}。
+ANALYSIS_PROMPT = """你是视频素材分析员。{source}。
 请只根据实际看到的画面，用{language}提取给编导参考的事实信息：
 - summary：主要主体、数量、外观、位置、动作变化、光线和景别，写成一段客观说明（300 字以内）；
 - subjects：画面中的主要主体，每项一句外观描述；
@@ -124,6 +124,7 @@ def _cache_path(settings: Settings, path: Path, *, kind: str, language: str, tra
     asr_values = settings.provider_settings("asr", asr_id) if asr_id else {}
     payload = [
         ANALYSIS_VERSION,
+        ("scene-v1", settings.whole_short_video) if kind == "video" else None,
         sha256_file(path),
         kind,
         language,
@@ -159,6 +160,35 @@ def _transcribe(settings: Settings, path: Path, language: str) -> tuple[str, str
     return transcript, ""
 
 
+def _scene_frames(path: Path, work: Path, duration: float) -> list[Path]:
+    # 限制密集切镜，并为长镜头补帧。
+    interval = duration / 12
+    selection = (
+        f"select='eq(n,0)+gte(t-prev_selected_t,{interval})"
+        f"+gt(scene,0.3)*gte(t-prev_selected_t,{interval / 2})'"
+    )
+    run_ffmpeg(
+        [
+            "-i",
+            str(path),
+            "-map",
+            "0:v:0",
+            "-an",
+            "-vf",
+            f"setpts=PTS-STARTPTS,scale=768:-2,{selection}",
+            "-fps_mode",
+            "vfr",
+            "-frames:v",
+            "24",
+            str(work / "scene-%03d.jpg"),
+        ]
+    )
+    frames = sorted(work.glob("scene-*.jpg"))
+    if not frames:
+        raise MediaError("没有提取到视频画面")
+    return frames
+
+
 def analyze_visual(
     settings: Settings,
     path: Path,
@@ -190,12 +220,30 @@ def analyze_visual(
         try:
             if kind == "video" and info.has_video:
                 duration = max(info.duration or 1.0, 0.1)
-                frames = [
-                    extract_frame(path, work / f"frame-{index}.jpg", at=duration * fraction, width=1024)
-                    for index, fraction in enumerate((0.2, 0.5, 0.8))
-                ]
+                if (
+                    settings.whole_short_video
+                    and path.suffix.lower() == ".mp4"
+                    and info.duration
+                    and duration <= 60
+                    and path.stat().st_size <= 7_000_000
+                ):
+                    if not hasattr(llm, "see_video"):
+                        raise ProviderError("当前服务不支持整段视频，请关闭短视频整段分析或切换服务")
+                    prompt = ANALYSIS_PROMPT.format(
+                        source="请按时间顺序分析整段视频", language=languages.get(language).prompt_name
+                    )
+                    reply = llm.see_video(prompt, path)
+                    return _finish_analysis(settings, path, language, reply, cache_path, transcribe)
+                if duration > 60 or settings.whole_short_video:
+                    frames = _scene_frames(path, work, duration)
+                    frame_note = "（按时间顺序提供镜头切换和长镜头采样画面）"
+                else:
+                    frames = [
+                        extract_frame(path, work / f"frame-{index}.jpg", at=duration * fraction, width=1024)
+                        for index, fraction in enumerate((0.2, 0.5, 0.8))
+                    ]
+                    frame_note = "（按时间顺序抽取了 20%、50%、80% 三帧）"
                 kind_name = "视频"
-                frame_note = "（按时间顺序抽取了 20%、50%、80% 三帧）"
             else:
                 frames = [extract_frame(path, work / "frame-0.jpg", at=0.0, width=1024)]
                 kind_name = "图片"
@@ -203,12 +251,16 @@ def analyze_visual(
         except MediaError as exc:
             raise ProviderError("素材无法解码为画面") from exc
         prompt = ANALYSIS_PROMPT.format(
-            count=len(frames),
-            kind=kind_name,
-            frames=frame_note,
+            source=f"下面 {len(frames)} 张图来自用户上传的一份{kind_name}素材{frame_note}",
             language=languages.get(language).prompt_name,
         )
         reply = llm.see(prompt, frames)
+    return _finish_analysis(settings, path, language, reply, cache_path, transcribe)
+
+
+def _finish_analysis(
+    settings: Settings, path: Path, language: str, reply: str, cache_path: Path, transcribe: bool
+) -> tuple[VisualAnalysis, bool]:
     analysis = _parse_analysis(reply)
     if not analysis.text():
         raise ProviderError("看图模型没有返回素材说明")

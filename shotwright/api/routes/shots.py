@@ -201,6 +201,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
                     if any(project.assets[item].kind != "image" for item in refs):
                         raise ValueError("参考素材必须是图片")
                     patch["refs"] = refs
+                    patch["refs_manual"] = bool(patch.get("refs_manual", False))
                 if "terms" in patch:
                     patch["terms"] = [t.strip()[:80] for t in patch["terms"] if t.strip()]
                 current = patch.get("candidates", shot.visual.candidates)

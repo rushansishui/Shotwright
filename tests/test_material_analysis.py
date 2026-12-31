@@ -229,3 +229,40 @@ def test_prompt_review_confirm_and_invalidate(client):
     stale = client.get(f"/api/v2/projects/{project_id}/prompts").json()
     assert stale["review"]["confirmed"] is False
     assert stale["review"]["reviewed_at"] == confirmed["reviewed_at"]
+
+
+def test_whole_video_and_scene_sampling(settings, tmp_path, monkeypatch):
+    from shotwright.services.material_analysis import _scene_frames, analyze_visual
+
+    settings.defaults["llm"] = "material-vision-fake"
+    clip = tmp_path / "cut.mp4"
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=160x120:r=10:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=white:s=160x120:r=10:d=1",
+            "-filter_complex",
+            "concat=n=2:v=1:a=0",
+            str(clip),
+        ]
+    )
+    frames = _scene_frames(clip, tmp_path, 20)
+    assert len(frames) == 2
+    analyze_visual(settings, clip, kind="video")
+
+    def see_video(self, prompt, path):
+        assert path == clip
+        assert "整段视频" in prompt
+        return json.dumps({"summary": "黑色切换到白色"})
+
+    monkeypatch.setattr(MaterialVisionLLM, "see_video", see_video, raising=False)
+    settings.whole_short_video = True
+    result, cached = analyze_visual(settings, clip, kind="video")
+    assert not cached
+    assert result.summary == "黑色切换到白色"
+    assert analyze_visual(settings, clip, kind="video")[1]

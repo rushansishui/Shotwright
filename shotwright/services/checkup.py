@@ -8,10 +8,11 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 
 from shotwright.config import Settings
-from shotwright.core import platforms
+from shotwright.core import languages, platforms, speech
 from shotwright.core.models import MIN_SLOW_SPEED, Project
 from shotwright.pipeline.shots import shot_assets, usable_length
 from shotwright.services.durations import estimated_shot_seconds
@@ -50,8 +51,74 @@ class CheckIssue:
     level: str = "warn"
 
 
+# 只判断明显不属于目标语言的文字系统。共用字母的语言无法据此区分。
+_SCRIPTS = {
+    "han": r"[㐀-䶿一-鿿豈-﫿]",
+    "kana": r"[ぁ-ゖァ-ヺ]",
+    "ko": r"[가-힣ㄱ-ㆎ]",
+    "ru": r"[А-Яа-яЁё]",
+    "th": r"[ก-ฮ]",
+    "latin": r"[A-Za-zÀ-ÖØ-öø-ÿĀ-ɏḀ-ỿ]",
+}
+
+
+def _screen_language(project: Project) -> list[CheckIssue]:
+    target = languages.normalize(project.language).split("-")[0]
+    allowed = {"zh": {"han"}, "ja": {"han", "kana"}, "ko": {"ko", "han"}, "ru": {"ru"}, "th": {"th"}}.get(
+        target, {"latin"}
+    )
+    issues = []
+
+    def check(field: str, text: str, n: int | None = None) -> None:
+        text = text.strip()
+        if not text:
+            return
+        for script, pattern in _SCRIPTS.items():
+            match = re.search(pattern, text)
+            if script in allowed or not match:
+                continue
+            # 混排品牌名、SKU 和单位常见，只在整段都是拉丁文字时提示。
+            if script == "latin" and (
+                any(re.search(_SCRIPTS[key], text) for key in allowed)
+                or len(re.findall(pattern, text)) < 4
+                or text.isupper()
+                or any(c.isdigit() for c in text)
+            ):
+                continue
+            start = max(0, match.start() - 12)
+            excerpt = (
+                ("…" if start else "") + text[start : start + 48] + ("…" if len(text) > start + 48 else "")
+            )
+            location = f"镜头 {n} " if n else ""
+            params = {"field": field, "text": excerpt, "language": project.language, "n": n or 0}
+            issues.append(
+                CheckIssue(
+                    "screen_language",
+                    f"{location}{field}可能与目标语言 {project.language} 不符：{excerpt}",
+                    n,
+                    params,
+                )
+            )
+            break
+
+    titles = project.titles
+    if titles.headline.enabled:
+        check("大标题", titles.headline.text)
+    if titles.intro.enabled:
+        check("片头标题", titles.intro.text or titles.headline.text or project.title)
+        check("片头副标题", titles.intro.subtitle)
+    for i, overlay in enumerate(project.overlays, 1):
+        if overlay.enabled:
+            check(f"叠加文字 {i}", overlay.text)
+    for i, shot in enumerate(project.shots, 1):
+        check("小标题", shot.title, i)
+        if project.subtitle.enabled:
+            check("字幕", speech.plain(shot.text), i)
+    return issues
+
+
 def check_project(project: Project, settings: Settings, *, quality: str = "final") -> list[CheckIssue]:
-    issues: list[CheckIssue] = []
+    issues: list[CheckIssue] = _screen_language(project)
     short_side = min(project.canvas.width, project.canvas.height)
     ai_shots = 0
     for index, shot in enumerate(project.shots, start=1):

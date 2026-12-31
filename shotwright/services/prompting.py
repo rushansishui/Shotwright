@@ -43,6 +43,7 @@ def review_fingerprint(project: Project) -> str:
                 "camera": shot.visual.camera,
                 "link": shot.visual.link,
                 "refs": shot.visual.refs,
+                "refs_manual": shot.visual.refs_manual,
                 "first_frame": shot.visual.first_frame,
             }
             for shot in project.shots
@@ -194,7 +195,7 @@ def shot_references(
             return
         result.append(ShotRef(asset_id, subject, label, role))
 
-    if shot.visual.refs:
+    if shot.visual.refs or shot.visual.refs_manual:
         for asset_id in shot.visual.refs:
             subject = owner.get(asset_id)
             add(asset_id, subject, subject.image_labels.get(asset_id, "") if subject else "")
@@ -213,6 +214,8 @@ def shot_references(
             images = _mentioned_variants(subject, text) or subject.images[:1]
             for image in images:
                 add(image, subject, subject.image_labels.get(image, ""))
+    if shot.visual.refs_manual:
+        return result[:limit]
     for ref in project.references:
         if ref.enabled and ref.role in ("product", "person"):
             add(ref.asset_id, None, ref.label, ref.role)

@@ -65,6 +65,7 @@ class JobManager:
         self.store = store
         self.settings = settings
         self._executor = executor or ThreadPoolExecutor(max_workers=1, thread_name_prefix="render")
+        self._checks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="inspection")
         self._jobs: dict[str, Job] = {}
         self._cancel: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
@@ -94,6 +95,15 @@ class JobManager:
                         job.state, job.message = "failed", "服务重启，渲染任务已中断"
                         job.error = job.message
                     self._record(job)
+                if job.result and job.result.get("inspection_state") in ("pending", "running"):
+                    path_result = self.store.project_dir(job.project_id) / "renders" / job.id / "render.json"
+                    saved = read_json(path_result)
+                    if saved:
+                        job.result = saved
+                        if saved.get("inspection_state") in ("pending", "running"):
+                            job.result["inspection_state"] = "failed"
+                            write_json(path_result, job.result)
+                        self._record(job)
                 self._jobs[job.id] = job
             except (TypeError, ValueError):
                 log.warning("忽略无效渲染任务记录 %s", path.name)
@@ -194,6 +204,7 @@ class JobManager:
             if job.id in self._jobs:
                 self._record(job)
             self._prune()
+        self._queue_check(job)
 
     def _execute(self, job: Job, cancel: threading.Event) -> None:
         log.info(
@@ -207,14 +218,16 @@ class JobManager:
             job.progress, job.message = round(value, 3), message
 
         try:
-            result = Renderer(
+            renderer = Renderer(
                 self.store,
                 replace(self.settings, auto_fetch_visuals=False) if job.offline else self.settings,
                 progress=progress,
                 cancel=cancel,
                 allow_paid=job.allow_paid,
                 quality=job.quality,  # type: ignore[arg-type]
-            ).render(job.project_id, render_id=job.id)
+            )
+            renderer.defer_inspection = True
+            result = renderer.render(job.project_id, render_id=job.id)
         except RenderCancelled:
             job.state, job.message = "cancelled", "已取消"
             log.info("渲染任务 %s 已取消", job.id)
@@ -222,7 +235,8 @@ class JobManager:
             job.state, job.error, job.message = "failed", str(exc) or type(exc).__name__, "渲染失败"
             log.exception("渲染任务 %s 失败", job.id)
         else:
-            job.state, job.progress, job.message, job.result = "done", 1.0, "完成", result.to_dict()
+            job.result = {**result.to_dict(), "created_at": time.time()}
+            job.progress, job.message, job.state = 1.0, "完成", "done"
             try:
                 if result.project_snapshot is not None:
                     spend.write_receipt(self.store, result.project_snapshot, result.render_id)
@@ -242,7 +256,66 @@ class JobManager:
         finally:
             job.finished_at = time.time()
 
+    def _queue_check(self, job: Job) -> None:
+        if job.state == "done" and job.result and job.result.get("inspection_state") == "pending":
+            self._checks.submit(self._check_video, job)
+
+    def _save_check(self, job: Job) -> None:
+        with self._lock:
+            if job.id in self._jobs:
+                self._record(job)
+
+    def _check_video(self, job: Job) -> None:
+        from shotwright.services import inspect
+
+        result = job.result
+        if not result:
+            return
+        folder = self.store.project_dir(job.project_id) / "renders" / job.id
+        timings = result["timings"]
+        failed = False
+
+        def progress(count: int, ok: bool) -> None:
+            nonlocal failed
+            failed = failed or not ok
+            job.result = {**result, "inspection_state": "running", "checked": count}
+            self._save_check(job)
+
+        try:
+            progress(0, True)
+            issues = inspect.inspect_final(
+                self.settings,
+                folder / "video.mp4",
+                [t["start"] for t in timings],
+                [t["duration"] for t in timings],
+                progress=progress,
+            )
+            warnings = list(result["warnings"])
+            for item in issues:
+                warnings.append(f"成片检查：镜头 {item['shot']}：{'；'.join(item['issues'])}")
+            updated = {
+                **result,
+                "inspection": issues,
+                "warnings": warnings,
+                "inspection_state": "partial" if failed else "done",
+            }
+        except Exception:
+            log.exception("成片 %s 后台核查失败", job.id)
+            updated = {**result, "inspection_state": "failed"}
+        try:
+            with self.store.lock(job.project_id):
+                path = folder / "render.json"
+                if not path.is_file():
+                    return
+                write_json(path, updated)
+                job.result = updated
+                self._save_check(job)
+        except Exception:
+            job.result = {**result, "inspection_state": "failed"}
+            log.exception("成片 %s 保存核查结果失败", job.id)
+
     def shutdown(self) -> None:
+        self._checks.shutdown(wait=False, cancel_futures=True)
         with self._lock:
             for event in self._cancel.values():
                 event.set()

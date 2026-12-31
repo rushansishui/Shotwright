@@ -1268,3 +1268,46 @@ def test_prompt_preview_reports_trimming_for_small_budget(store, settings):
     report = visuals.prompt_preview(store, settings, project, project.shots[0])
     # 没单独声明的模型用通用预算 5000 字；这里只验证 report 结构齐全。
     assert isinstance(report["dropped"], list) and isinstance(report["truncated"], bool)
+
+
+def test_final_video_ready_while_inspection_blocks(store, settings, monkeypatch):
+    import json
+    import threading
+
+    from shotwright.api.jobs import JobManager
+    from shotwright.services import inspect
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def check(*args, progress):
+        entered.set()
+        assert release.wait(10)
+        progress(1, True)
+        return [{"shot": 1, "issues": ["画面变形"]}]
+
+    monkeypatch.setattr(inspect, "vision_llm", lambda settings: object())
+    monkeypatch.setattr(inspect, "inspect_final", check)
+    project = store.create(
+        Project(
+            voice=VoiceSettings(provider="silent"),
+            shots=[Shot(text="测试。", visual=ShotVisual(mode="color"))],
+            loudness=None,
+        )
+    )
+    jobs = JobManager(store, settings)
+    try:
+        job = jobs.submit(project.id)
+        assert entered.wait(30)
+        folder = store.render_dir(project.id, job.id)
+        assert job.state == "done" and (folder / "video.mp4").is_file()
+        assert job.result["inspection_state"] == "running"
+        release.set()
+        jobs._checks.submit(lambda: None).result(timeout=10)
+        saved = json.loads((folder / "render.json").read_text(encoding="utf8"))
+        assert saved["inspection_state"] == "done"
+        assert saved["inspection"] == job.result["inspection"]
+        assert "画面变形" in saved["warnings"][-1]
+    finally:
+        release.set()
+        jobs.shutdown()

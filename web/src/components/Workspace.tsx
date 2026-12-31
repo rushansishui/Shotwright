@@ -169,6 +169,7 @@ export function Workspace() {
   const empty=<p className="muted">{l("暂无记录","No records yet")}</p>;
   return <main className="workspace">
     <div className="ws-row"><h1>{l("工作区","Workspace")}</h1>
+      <a className="btn small ghost" href="#/studio">{l("商品母版与批次","Product masters and batches")}</a>
       <button className="btn small ghost" disabled={busy} onClick={()=>setRefresh(x=>x+1)}>{l("刷新","Refresh")}</button></div>
     <div className="ws-tabs">{(Object.keys(names) as Tab[]).map(t=><button key={t} className={"btn small "+(tab===t?"":"ghost")} aria-pressed={tab===t} onClick={()=>setTab(t)}>{names[t]}</button>)}</div>
     {tab==="system"&&<SystemCenter refresh={refresh}/>}

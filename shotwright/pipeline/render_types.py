@@ -62,6 +62,7 @@ class RenderResult:
     warnings: list[str] = field(default_factory=list)
     inspection: list[dict] = field(default_factory=list)
     """成片抽帧检查发现的问题：[{"shot": 镜头序号, "issues": [...]}]。"""
+    inspection_state: str = "skipped"
     project_snapshot: Project | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
@@ -76,4 +77,5 @@ class RenderResult:
             "stages": [asdict(stage) for stage in self.stages],
             "warnings": self.warnings,
             "inspection": self.inspection,
+            "inspection_state": self.inspection_state,
         }
