@@ -45,6 +45,7 @@ class Settings:
     """图片/视频分析的 Provider；为空时跟随默认文字模型。"""
     local_only_analysis: bool = False
     """开启后禁止把图片/视频素材发给非本机、非内网的 Provider。"""
+    whole_short_video: bool = False
     material_analysis_transcribe: bool = False
     """分析视频时是否同时转写原声口播（需要可用的语音识别 Provider）。"""
     auto_fetch_visuals: bool = True
@@ -54,6 +55,7 @@ class Settings:
     )
     allowed_hosts: list[str] = field(default_factory=list)
     """额外放行的 Host（例如局域网部署时的 192.168.x.x）。本机地址始终放行。"""
+    shot_concurrency: int = 3
     ai_concurrency: int = 4
     """同时调用 AI 视频 / 图片服务的上限。几个项目一起一键生成时，避免同时猛打收费接口。"""
     asr_concurrency: int = 1
@@ -129,6 +131,10 @@ def load_settings(path: str | Path | None = None) -> Settings:
         os.environ.get("SHOTWRIGHT_LOCAL_ONLY_ANALYSIS", app.get("local_only_analysis")),
         settings.local_only_analysis,
     )
+    settings.whole_short_video = _flag(
+        os.environ.get("SHOTWRIGHT_WHOLE_SHORT_VIDEO", app.get("whole_short_video")),
+        settings.whole_short_video,
+    )
     settings.material_analysis_transcribe = _flag(
         os.environ.get("SHOTWRIGHT_MATERIAL_ANALYSIS_TRANSCRIBE", app.get("material_analysis_transcribe")),
         settings.material_analysis_transcribe,
@@ -138,6 +144,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         settings.cors_origins = [str(item) for item in app["cors_origins"]]
     if isinstance(app.get("allowed_hosts"), list):
         settings.allowed_hosts = [str(item) for item in app["allowed_hosts"]]
+    settings.shot_concurrency = _positive_int(app.get("shot_concurrency"), settings.shot_concurrency)
     settings.ai_concurrency = _positive_int(app.get("ai_concurrency"), settings.ai_concurrency)
     settings.asr_concurrency = _positive_int(app.get("asr_concurrency"), settings.asr_concurrency)
 

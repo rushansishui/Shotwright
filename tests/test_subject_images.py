@@ -150,3 +150,20 @@ def test_seedream_does_not_retry_when_charge_is_unknown(tmp_path, monkeypatch):
             "x", aspect="1:1", output=tmp_path / "c", references=[make_image(tmp_path / "r.png")]
         )
     assert len(count) == 1
+
+
+def test_manual_empty_refs_and_reset(client, tmp_path):
+    from shotwright.core.models import Project
+    from shotwright.services.prompting import shot_references
+
+    pid, sid, ids = _project_with_subjects(client, tmp_path)
+    url = f"/api/v2/projects/{pid}"
+
+    def selected(manual):
+        response = client.patch(f"{url}/shots/{sid}", json={"visual": {"refs": [], "refs_manual": manual}})
+        assert response.status_code == 200
+        project = Project.model_validate(client.get(url).json())
+        return shot_references(project, project.shots[0])
+
+    assert selected(True) == []
+    assert selected(False)

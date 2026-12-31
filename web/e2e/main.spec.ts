@@ -4,17 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-test("电商工作台与商品广告类型分开，切换类型保留商品草稿", async ({ page }) => {
+test("创作页可切换通用视频和商品广告，切换类型保留商品草稿", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("shotwright.ui-lang", "zh"));
   await page.goto("/#/");
-  await expect(page.locator('a[href="#/studio"]')).toHaveText("电商工作台");
+  await expect(page.locator('.nav a[href="#/studio"]')).toHaveCount(0);
+  const modes = page.locator(".creation-modes");
+  await modes.getByText("商品广告").click();
+  await expect(page.locator(".studio-page h1")).toHaveText("商品广告母版");
+  await expect(page.locator('.nav a[href="#/"]')).toHaveClass("active");
+  await modes.getByText("通用视频").click();
   await page.locator(".settings-summary button").click();
   const form = page.locator(".product-brief");
   await form.locator("summary").click();
   await form.locator("input").first().fill("测试杯");
   await page.getByText("原片改造", { exact: true }).click();
   await expect(form).toBeHidden();
-  await page.getByText("商品广告", { exact: true }).click();
+  await page.locator("main").getByText("商品广告", { exact: true }).click();
   await expect(form.locator("input").first()).toBeVisible();
   await expect(form.locator("input").first()).toHaveValue("测试杯");
 });

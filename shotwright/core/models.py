@@ -511,6 +511,7 @@ class ShotVisual(_Model):
     first_frame: str | None = None
     """ai 模式的首帧图片（图生视频）；为空时纯文字生成。"""
     refs: list[str] = Field(default_factory=list, max_length=MAX_SUBJECT_IMAGES)
+    refs_manual: bool = False
     """这个镜头用哪些主体参考图（素材 id，按顺序）；为空时用画面里各主体的主图。
     例如商品有几种颜色，这个镜头想展示粉色款，就选粉色那张。
     这里是可选的上限；一次生成实际发几张由生成服务的上限决定（见 prompting.shot_references）。"""

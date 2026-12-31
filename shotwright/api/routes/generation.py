@@ -192,50 +192,52 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
 
     def _run_batch(job: batch_service.BatchJob) -> None:
         project_id = job.project_id
-        try:
-            for shot_id in job.shot_ids:
-                if job.cancel_requested:
-                    break
-                job.current = shot_id
+
+        def generate(shot_id: str) -> bool:
+            project = store.load(project_id)
+            shot = next((item for item in project.shots if item.id == shot_id), None)
+            if shot is None or batch_service.needs_generation(project, shot) is None:
+                # 排队期间镜头被删掉、锁定、或者已经手动生成好了。
+                return False
+            redo = shot.visual.review == "redo"
+            if redo and shot.visual.review_note:
                 try:
-                    project = store.load(project_id)
-                    shot = next((item for item in project.shots if item.id == shot_id), None)
-                    if shot is None or batch_service.needs_generation(project, shot) is None:
-                        # 排队期间镜头被删掉、锁定、或者已经手动生成好了。
-                        job.skipped.append(shot_id)
-                        continue
-                    redo = shot.visual.review == "redo"
-                    if redo and shot.visual.review_note:
-                        try:
-                            rewrite_shot(
-                                project_id, shot_id, RewriteShot(instruction=shot.visual.review_note[:500])
-                            )
-                        except Exception as exc:  # noqa: BLE001 - 改写失败就按原来的描述生成
-                            log.warning("一键生成：镜头 %s 按修改意见改写失败：%s", shot_id, exc)
-                    refresh_candidates(
-                        project_id, shot_id, CandidatesRequest(confirm_charge=True, quality=job.quality)
+                    rewrite_shot(
+                        project_id, shot_id, RewriteShot(instruction=shot.visual.review_note[:500])
                     )
-                    if redo:
+                except Exception as exc:  # noqa: BLE001 - 改写失败就按原来的描述生成
+                    log.warning("一键生成：镜头 %s 按修改意见改写失败：%s", shot_id, exc)
+            refresh_candidates(
+                project_id, shot_id, CandidatesRequest(confirm_charge=True, quality=job.quality)
+            )
+            if redo:
 
-                        def clear_review(latest: Project, shot_id: str = shot_id) -> None:
-                            target = latest.shot(shot_id)
-                            target.visual.review, target.visual.review_note = "", ""
+                def clear_review(latest: Project, shot_id: str = shot_id) -> None:
+                    target = latest.shot(shot_id)
+                    target.visual.review, target.visual.review_note = "", ""
 
-                        _mutate(project_id, clear_review)
-                    job.done.append(shot_id)
-                    batch_service.progress(job)
+                _mutate(project_id, clear_review)
+            return True
+
+        try:
+            project = store.load(project_id)
+            for shot_id, future in batch_service.schedule_shots(
+                project, settings, job.shot_ids, generate,
+                lambda: job.cancel_requested or bool(job.stopped_reason), job.active,
+            ):
+                try:
+                    completed = job.done if future.result() else job.skipped
+                    completed.append(shot_id)
+                    completed.sort(key=job.shot_ids.index)
                 except BudgetExceeded as exc:
                     job.failed.append({"shot_id": shot_id, "error": str(exc)})
                     job.stopped_reason = str(exc)
-                    batch_service.progress(job)
-                    break
                 except HTTPException as exc:
                     job.failed.append({"shot_id": shot_id, "error": str(exc.detail)})
-                    batch_service.progress(job)
-                except Exception as exc:  # noqa: BLE001 - 一个镜头失败不影响后面的
+                except Exception as exc:
                     log.warning("一键生成：镜头 %s 失败：%s", shot_id, exc)
                     job.failed.append({"shot_id": shot_id, "error": str(exc) or type(exc).__name__})
-                    batch_service.progress(job)
+                batch_service.progress(job)
         finally:
             batch_service.finish(job)
 

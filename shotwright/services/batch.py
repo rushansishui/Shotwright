@@ -1,4 +1,4 @@
-"""一键生成：把还没有画面的 AI 镜头和审片时标记「重做」的镜头排队，在后台依次生成。
+"""一键生成：把还没有画面的 AI 镜头和审片时标记「重做」的镜头排队，在后台并发生成。
 
 这里只管挑镜头、算费用和记录进度；真正的生成复用单镜头生成的接口（见 ``api/app.py``），
 所以扣费确认、费用上限、「同一镜头不重复提交」这些规则和手动生成完全一致。
@@ -12,9 +12,11 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from shotwright.config import Settings
 from shotwright.core.models import Project, Shot
@@ -27,6 +29,51 @@ BatchState = Literal["running", "done", "cancelled", "stopped", "interrupted"]
 
 BATCH_FILE = "batch.json"
 """一键生成的进度写在项目目录下这个文件里（很小，不进 project.json）。"""
+
+
+T = TypeVar("T")
+
+
+def schedule_shots(
+    project: Project,
+    settings: Settings,
+    shot_ids: list[str],
+    generate: Callable[[str], T],
+    stopped: Callable[[], bool],
+    active: list[str],
+) -> Iterator[tuple[str, Future[T]]]:
+    """按项目顺序补位。接续上一镜尾帧的任务等上一镜结果保存后再启动。"""
+    workers = min(settings.shot_concurrency, settings.ai_concurrency, len(shot_ids))
+    if not workers:
+        return
+    if project.budget is not None:
+        workers = 1
+    dependencies = {}
+    if project.chain_frames:
+        for previous, shot in zip(project.shots, project.shots[1:]):
+            frame = project.assets.get(shot.visual.first_frame or "")
+            if shot.visual.mode == "ai" and (not frame or frame.kind != "image"):
+                dependencies[shot.id] = previous.id
+
+    pending = dict.fromkeys(shot_ids)
+    running: dict[Future[T], str] = {}
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="shot") as pool:
+        while pending or running:
+            for sid in list(pending):
+                if stopped() or len(running) >= workers:
+                    break
+                if dependencies.get(sid) in pending or dependencies.get(sid) in active:
+                    continue
+                del pending[sid]
+                active.append(sid)
+                running[pool.submit(generate, sid)] = sid
+            if not running:
+                break
+            completed, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in completed:
+                sid = running.pop(future)
+                active.remove(sid)
+                yield sid, future
 
 
 def needs_generation(project: Project, shot: Shot) -> str | None:
@@ -92,6 +139,7 @@ class BatchJob:
     estimate: float = 0.0
     state: BatchState = "running"
     current: str | None = None
+    active: list[str] = field(default_factory=list)
     done: list[str] = field(default_factory=list)
     failed: list[dict] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
@@ -107,7 +155,8 @@ class BatchJob:
             "shot_ids": list(self.shot_ids),
             "quality": self.quality,
             "estimate": self.estimate,
-            "current": self.current,
+            "current": next(iter(self.active), self.current),
+            "active": list(self.active),
             "done": list(self.done),
             "failed": list(self.failed),
             "skipped": list(self.skipped),

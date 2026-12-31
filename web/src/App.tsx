@@ -59,11 +59,8 @@ export function App() {
             <span className="brand-cn">{t("app.brandSub")}</span>
           </a>
           <nav className="nav" aria-label={t("nav.main")}>
-            <a href="#/" className={route.page === "home" || (route.page === "project" && !inCut) ? "active" : ""}>
+            <a href="#/" className={route.page === "home" || route.page === "studio" || (route.page === "project" && !inCut) ? "active" : ""}>
               {t("nav.create")}
-            </a>
-            <a href="#/studio" className={route.page === "studio" ? "active" : ""}>
-              {lang === "zh" ? "电商工作台" : "E-commerce Studio"}
             </a>
             <a href="#/cut" className={inCut ? "active" : ""}>
               {t("nav.cut")}
@@ -86,6 +83,16 @@ export function App() {
           </button>
         </div>
       </header>
+      {(route.page === "home" || route.page === "studio") && (
+        <nav className="creation-modes" aria-label={lang === "zh" ? "创作类型" : "Creation mode"}>
+          <a href="#/" aria-current={route.page === "home" ? "page" : undefined}>
+            {lang === "zh" ? "通用视频" : "General video"}
+          </a>
+          <a href="#/studio" aria-current={route.page === "studio" ? "page" : undefined}>
+            {lang === "zh" ? "商品广告" : "Product ads"}
+          </a>
+        </nav>
+      )}
       {route.page === "workspace" && <Workspace />}
       {route.page === "home" && <Home />}
       <Suspense fallback={<p role="status">{t("common.loading")}</p>}>

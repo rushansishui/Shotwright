@@ -18,6 +18,7 @@ export function Settings() {
   const [proxyState, setProxyState] = useState<"" | "saving" | "saved">("");
   const [visionProvider, setVisionProvider] = useState("");
   const [localOnly, setLocalOnly] = useState(false);
+  const [wholeVideo, setWholeVideo] = useState(false);
   const [transcribe, setTranscribe] = useState(false);
   const { t, lang } = useI18n();
   const kindName = (kind: string) =>
@@ -31,6 +32,7 @@ export function Settings() {
         setProxy(s.proxy);
         setVisionProvider(s.vision_provider);
         setLocalOnly(s.local_only_analysis);
+        setWholeVideo(s.whole_short_video);
         setTranscribe(s.material_analysis_transcribe);
       })
       .catch((e) => setError((e as Error).message));
@@ -54,6 +56,7 @@ export function Settings() {
           proxy,
           vision_provider: visionProvider,
           local_only_analysis: localOnly,
+          whole_short_video: wholeVideo,
           material_analysis_transcribe: transcribe,
         }),
       );
@@ -79,6 +82,7 @@ export function Settings() {
     (proxy !== data.proxy ||
       visionProvider !== data.vision_provider ||
       localOnly !== data.local_only_analysis ||
+      wholeVideo !== data.whole_short_video ||
       transcribe !== data.material_analysis_transcribe);
   const llmOptions = providers?.llm ?? [];
 
@@ -163,6 +167,19 @@ export function Settings() {
               />
               {t("settings.localOnlyAnalysis")}
             </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={wholeVideo}
+                disabled={!editable}
+                onChange={(e) => {
+                  setWholeVideo(e.target.checked);
+                  setProxyState("");
+                }}
+              />
+              {t("settings.analysisWholeVideo")}
+            </label>
+            <p className="muted small settings-app-hint">{t(wholeVideo ? "settings.fullUpload" : "settings.frameUpload")}</p>
             <label className="check">
               <input
                 type="checkbox"

@@ -51,6 +51,7 @@ class DurableJobs(JobManager):
     def __init__(self, store, settings, executor=None):
         self.store, self.settings, self.root = store, settings, store.root
         self._executor = executor or ThreadPoolExecutor(max_workers=1, thread_name_prefix="render")
+        self._checks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="inspection")
         self.closed = threading.Event()
         self.wake = threading.Event()
         self._scheduled = set()
@@ -296,14 +297,20 @@ class DurableJobs(JobManager):
             finally:
                 stop.set()
                 pulse.join()
-            self.finish(job, owner)
+            if self.finish(job, owner):
+                self._queue_check(job)
         except Exception:  # noqa: BLE001
             log.exception("渲染任务 %s 持久化失败", job_id)
         finally:
             with self._lock:
                 self._scheduled.discard(job_id)
 
+    def _save_check(self, job):
+        with writer(self.root) as db:
+            db.execute("UPDATE jobs SET payload=? WHERE id=? AND state='done'", (encode(job), job.id))
+
     def shutdown(self):
+        self._checks.shutdown(wait=False, cancel_futures=True)
         self.closed.set()
         self.wake.set()
         if self.worker:

@@ -19,7 +19,7 @@ from shotwright.providers.base import ConfigField, ProviderError, ProviderNotCon
 
 log = logging.getLogger("shotwright.llm")
 
-VISION_HELP = "用于检查生成的画面（产品是否走样、是否切题），需要支持看图的模型；留空时不检查"
+VISION_HELP = "用于素材分析和画面检查。百炼可填 qwen3-vl-plus。整段分析需要支持 video_url 的模型，留空会停用视觉分析。"
 OLLAMA_URL = "http://127.0.0.1:11434/v1"
 """Ollama 在本机默认监听的地址（OpenAI 兼容接口）。"""
 
@@ -127,6 +127,17 @@ class OpenAICompatibleLLM:
         for path in images:
             data = base64.b64encode(path.read_bytes()).decode("ascii")
             content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}})
+        return self._chat(
+            [{"role": "user", "content": content}], json_mode=True, model=self.vision_model, temperature=0.1
+        )
+
+    def see_video(self, prompt: str, path: Path) -> str:
+        """通过兼容接口发送完整 MP4，要求视觉模型支持 video_url。"""
+        data = base64.b64encode(path.read_bytes()).decode("ascii")
+        content = [
+            {"type": "video_url", "video_url": {"url": f"data:video/mp4;base64,{data}"}},
+            {"type": "text", "text": prompt},
+        ]
         return self._chat(
             [{"role": "user", "content": content}], json_mode=True, model=self.vision_model, temperature=0.1
         )

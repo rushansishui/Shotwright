@@ -107,6 +107,7 @@ export const api = {
     proxy?: string;
     vision_provider?: string;
     local_only_analysis?: boolean;
+    whole_short_video?: boolean;
     material_analysis_transcribe?: boolean;
   }) => request<SettingsData>("/settings/app", json("PUT", body)),
   testProvider: (kind: string, id: string) =>

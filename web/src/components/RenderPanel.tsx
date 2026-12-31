@@ -216,6 +216,15 @@ export function RenderPanel(props: {
   const side = useSideHeight();
   /** 体检问题按 code 本地化；没有对应文案时用后端的中文说明。 */
   const checkupText = (issue: CheckIssue) => {
+    if (issue.code === "screen_language" && issue.params) {
+      const { field, text, language } = issue.params;
+      const labels: Record<string, string> = {
+        小标题: "Shot title", 字幕: "Subtitles", 大标题: "Headline", 片头标题: "Intro title", 片头副标题: "Intro subtitle",
+      };
+      if (lang === "zh") return issue.message;
+      const label = labels[String(field)] ?? String(field).replace("叠加文字", "Overlay");
+      return `${issue.shot ? `Shot ${issue.shot} · ` : ""}${label} may not match ${language}: ${text}`;
+    }
     if (issue.code.startsWith("risk_")) {
       // 生成前检查的风险：问题和建议都按界面语言显示。
       const { what, fix } = riskText(t, { code: issue.code.slice(5) as PrecheckRisk["code"], params: issue.params ?? {} });
@@ -277,6 +286,27 @@ export function RenderPanel(props: {
   useEffect(() => setBudget(project.budget == null ? "" : String(project.budget)), [project.budget]);
   const running = job?.state === "queued" || job?.state === "running";
   const result = job?.state === "done" ? job.result : latest;
+  const checkId = result?.inspection_state === "pending" || result?.inspection_state === "running"
+    ? result.render_id : null;
+  useEffect(() => {
+    if (!checkId) return;
+    let disposed = false;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await api.job(checkId);
+        if (disposed || !next.result) return;
+        const updated = next.result;
+        setJob((prev) => prev?.id === checkId ? next : prev);
+        setLatest((prev) => prev?.render_id === checkId ? { ...prev, ...updated } : prev);
+      } catch {
+        // 网络暂时不可用时保留可播放的成片。
+      }
+    }, 3000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [checkId]);
   const [issues, setIssues] = useState<CheckIssue[]>([]);
   useEffect(() => {
     if (running) return;
@@ -374,7 +404,7 @@ export function RenderPanel(props: {
 
       <section className="card">
         {issues.length > 0 && !running ? (
-          <details className="hint warn checkup" open={issues.length <= 3}>
+          <details className="hint warn checkup" open={issues.length <= 3 || issues.some((issue) => issue.code === "screen_language")}>
             <summary>{t("checkup.title", { n: issues.length })}</summary>
             <ul>
               {issues.map((issue, index) => (
@@ -543,6 +573,18 @@ export function RenderPanel(props: {
           <p className="muted small">
             {t("render.reused", { a: result.stages.filter((s) => s.reused).length, b: result.stages.length })}
           </p>
+          {checkId && (
+            <p className="hint small" role="status">
+              {lang === "zh" ? "成片可预览和下载 · 后台核查中" : "Ready to watch and download · Checking frames"}
+              {" "}{result.checked ?? 0}/{result.timings.length}
+            </p>
+          )}
+          {result.inspection_state === "done" && (
+            <p className="muted small">{lang === "zh" ? "抽帧核查完成，发现问题的镜头数" : "Frame check complete · Shots flagged"} {result.inspection?.length ?? 0}</p>
+          )}
+          {(result.inspection_state === "partial" || result.inspection_state === "failed") && (
+            <p className="hint warn">{lang === "zh" ? "成片核查未完成，请人工检查画面。" : "Frame check incomplete. Review the video manually."}</p>
+          )}
           {result.warnings.map((w) => (
             <p key={w} className="hint warn">
               {w}

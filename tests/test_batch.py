@@ -1,5 +1,6 @@
 """一键生成和审片标记。"""
 
+import threading
 import time
 
 import pytest
@@ -149,3 +150,52 @@ def test_interrupted_job_shows_in_status(client, store):
         batch_service._jobs.clear()
     job = client.get(f"/api/v2/projects/{pid}/generate-all").json()["job"]
     assert job["state"] == "interrupted" and job["total"] == 2
+
+
+def test_parallel_generation_and_cancel(client, monkeypatch):
+    from shotwright.services import visuals
+
+    pid, ids = _project(client)
+    url = f"/api/v2/projects/{pid}"
+    client.patch(f"{url}/shots/{ids[2]}", json={"visual": {"mode": "ai", "prompt": "桌子"}})
+    started = threading.Barrier(4, timeout=5)
+    release = threading.Event()
+
+    def generate(*args, **kwargs):
+        started.wait()
+        release.wait(5)
+
+    monkeypatch.setattr(visuals, "refresh_candidates", generate)
+    try:
+        client.post(f"{url}/generate-all", json={"confirm_charge": True})
+        started.wait()
+        job = client.post(f"{url}/generate-all/cancel").json()
+        assert set(job["active"]) == set(ids)
+    finally:
+        release.set()
+    assert _wait(client, pid)["state"] == "cancelled"
+
+
+def test_chain_waits_for_previous_and_fills_free_slot(settings):
+    from shotwright.core.models import Project, Shot
+
+    shots = [Shot(text=str(i)) for i in range(4)]
+    project = Project(shots=shots, chain_frames=True)
+    for shot in shots:
+        shot.visual.mode = "ai"
+    shots[2].visual.mode = "image"
+    ids = [shot.id for shot in shots]
+    settings.shot_concurrency = 2
+    barrier = threading.Barrier(2, timeout=5)
+    saved = set()
+
+    def generate(sid):
+        if sid in (ids[0], ids[2]):
+            barrier.wait()
+        else:
+            assert ids[ids.index(sid) - 1] in saved
+
+    for sid, future in batch_service.schedule_shots(project, settings, ids, generate, lambda: False, []):
+        future.result()
+        saved.add(sid)
+    assert saved == set(ids)

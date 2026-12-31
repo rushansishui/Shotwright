@@ -70,6 +70,7 @@ class FakeLLM:
         return json.dumps(
             {
                 "title": "EN " + data["title"],
+                "overlays": [{"id": item["id"], "text": "Winter"} for item in data["overlays"]],
                 "shots": [{"id": s["id"], "text": "EN " + s["text"]} for s in data["shots"]],
             }
         )
@@ -97,3 +98,43 @@ def test_language_version_shares_visuals(store, settings, tmp_path):
 
     with pytest.raises(ProviderError, match="已经有"):
         localize.create_language_version(store, llm, project, "en-US")
+
+
+def test_localize_screen_titles(store):
+    project = store.create(Project(title="冬季", shots=[Shot(text="你好", title="冬日开场"), Shot(title="展示")]))
+    project.titles.headline.text = "主标题"
+    project.titles.intro.text = "片头"
+    project.titles.intro.subtitle = "副标题"
+    store.save(project)
+    version = localize.create_language_version(store, FakeLLM(), project, "en-US")
+    assert [shot.title for shot in version.shots] == ["Winter", "Winter"]
+    assert version.titles.headline.text == version.titles.intro.text == version.titles.intro.subtitle == "Winter"
+    assert store.load(project.id).shots[0].title == "冬日开场"
+
+
+def test_visible_text_language_check(settings):
+    from shotwright.core.models import Overlay
+    from shotwright.services.checkup import check_project
+
+    project = Project(language="en-US", shots=[Shot(text="Winter", title="冬日氛围开场"), Shot(text="粉色")])
+    project.titles.intro.enabled = True
+    project.titles.intro.text = "Winter"
+    project.titles.intro.subtitle = "冬天"
+    project.titles.headline.enabled = False
+    project.titles.headline.text = "隐藏"
+    project.overlays = [Overlay(text="立即购买"), Overlay(text="¥99"), Overlay(text="隐藏", enabled=False)]
+
+    def flags():
+        return [(i.shot, i.params["field"]) for i in check_project(project, settings) if i.code == "screen_language"]
+
+    assert flags() == [(None, "片头副标题"), (None, "叠加文字 1"), (1, "小标题"), (2, "字幕")]
+    project.subtitle.enabled = False
+    assert (2, "字幕") not in flags()
+    project.language = "ja-JP"
+    assert flags() == [(None, "片头标题")]
+    project.titles.intro.text = "冬の服"
+    assert not flags()
+    project.titles.intro.enabled = False
+    project.shots[0].title = "冬のコート"
+    project.language = "ko-KR"
+    assert flags() == [(1, "小标题")]

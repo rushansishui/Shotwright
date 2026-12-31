@@ -50,7 +50,7 @@ TRANSLATE_PROMPT = """你是短视频本地化编辑。把用户给的短视频�
 - 口语化、适合配音朗读，符合 {target} 母语者的说法，不要逐字硬译。
 - 每个镜头的长度和原文接近（朗读时长相差不超过 20%），镜头数量和顺序不变。
 - 品牌、车型、人名等专有名词按 {target} 地区的通用写法；没有通用译名时保留原文。
-- 标题也一起翻译。
+- 项目名和所有画面标题都译成 {target}。shot: 开头的是镜头小标题，英文不超过 4 个词；headline 是大标题，intro 是片头。
 - ``overlays`` 是画面上叠加的文字（卖点、价格、购买引导）：要译得短、有冲击力，
   适合大字排版，同样保持条数和 id 不变；纯价格或纯符号（如 "¥99"）可以原样保留。
 - 只输出 JSON，不要任何解释，格式和输入相同：
@@ -66,10 +66,17 @@ def translate_texts(
     """
     lang = languages.get(target)
     overlays = [item for item in project.overlays if item.enabled and item.text.strip()]
+    titles = {
+        "headline": project.titles.headline.text,
+        "intro": project.titles.intro.text,
+        "subtitle": project.titles.intro.subtitle,
+        **{f"shot:{shot.id}": shot.title for shot in project.shots},
+    }
     payload = {
         "title": project.title,
         "shots": [{"id": shot.id, "text": shot.text} for shot in project.shots if shot.text.strip()],
-        "overlays": [{"id": item.id, "text": item.text} for item in overlays],
+        "overlays": [{"id": item.id, "text": item.text} for item in overlays]
+        + [{"id": key, "text": value} for key, value in titles.items() if value.strip()],
     }
     messages = [
         {"role": "system", "content": TRANSLATE_PROMPT.format(target=lang.prompt_name)},
@@ -88,6 +95,9 @@ def translate_texts(
     for item in data.get("overlays") or []:
         if isinstance(item, dict) and item.get("id") and str(item.get("text") or "").strip():
             overlay_texts[str(item["id"])] = str(item["text"]).strip()[:200]
+    missing_labels = {item["id"] for item in payload["overlays"]} - overlay_texts.keys()
+    if missing_labels:
+        raise ProviderError(f"有 {len(missing_labels)} 处画面文字缺少译文，请重试")
     title = str(data.get("title") or project.title).strip()[:120]
     return title, texts, overlay_texts
 
@@ -120,7 +130,12 @@ def create_language_version(
     version.group = group
     version.title = title
     version.revision = 0
+    version.titles.headline.text = overlay_texts.get("headline", "")[:120]
+    version.titles.intro.text = overlay_texts.get("intro", "")[:120]
+    version.titles.intro.subtitle = overlay_texts.get("subtitle", "")[:80]
+    version.titles.candidates = []
     for shot in version.shots:
+        shot.title = overlay_texts.get(f"shot:{shot.id}", "")[:60]
         if shot.id in texts:
             shot.text = texts[shot.id]
         if shot.speech == "original":

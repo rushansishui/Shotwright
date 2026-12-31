@@ -195,6 +195,7 @@ def split_text(project: Project, shot_id: str) -> Shot:
             provider=visual.provider,
             color=visual.color,
             refs=list(visual.refs or []),
+            refs_manual=visual.refs_manual,
         ),
     )
     shot.text = head

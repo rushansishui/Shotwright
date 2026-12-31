@@ -7,7 +7,7 @@ import type { GenerateAllStatus, GenerateJob, Project } from "../../types";
 const RESULT_TTL = 3600;
 
 /**
- * 一键生成：列出还没有画面的 AI 镜头（或审片标记重做的镜头），确认总费用后在后台依次生成。
+ * 一键生成：列出还没有画面的 AI 镜头（或审片标记重做的镜头），确认总费用后在后台并发生成。
  * 生成过程中显示进度，可以随时停止；每做完一个镜头刷新一次项目。
  */
 export function GenerateAll({
@@ -22,7 +22,7 @@ export function GenerateAll({
   locked: boolean;
   onlyRedo?: boolean;
   onChanged: () => void;
-  onCurrent?: (shotId: string | null) => void;
+  onCurrent?: (shotIds: string[]) => void;
   setError: (message: string) => void;
 }) {
   const { t } = useI18n();
@@ -51,11 +51,10 @@ export function GenerateAll({
 
   const job = status?.job ?? null;
   const running = job?.state === "running";
-  const current = running ? job.current : null;
   useEffect(() => {
-    onCurrent?.(current);
-  }, [current, onCurrent]);
-  useEffect(() => () => onCurrent?.(null), [onCurrent]);
+    onCurrent?.(running ? job.active ?? (job.current ? [job.current] : []) : []);
+  }, [running, job, onCurrent]);
+  useEffect(() => () => onCurrent?.([]), [onCurrent]);
 
   useEffect(() => {
     if (!running) return;
@@ -132,7 +131,7 @@ export function GenerateAll({
             {job.cancel_requested
               ? t("batch.stopping")
               : job.current
-                ? t("batch.running", { done, total: job.total, n: shotNumber(job.current) })
+                ? t("batch.running", { done, total: job.total, n: (job.active ?? [job.current]).map(shotNumber).join(", ") })
                 : t("batch.runningIdle", { done, total: job.total })}
           </span>
           <progress value={done} max={job.total} />
