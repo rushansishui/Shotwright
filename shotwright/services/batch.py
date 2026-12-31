@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal, TypeVar
 
@@ -50,7 +51,7 @@ def schedule_shots(
         workers = 1
     dependencies = {}
     if project.chain_frames:
-        for previous, shot in zip(project.shots, project.shots[1:]):
+        for previous, shot in pairwise(project.shots):
             frame = project.assets.get(shot.visual.first_frame or "")
             if shot.visual.mode == "ai" and (not frame or frame.kind != "image"):
                 dependencies[shot.id] = previous.id

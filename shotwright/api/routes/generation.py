@@ -202,9 +202,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
             redo = shot.visual.review == "redo"
             if redo and shot.visual.review_note:
                 try:
-                    rewrite_shot(
-                        project_id, shot_id, RewriteShot(instruction=shot.visual.review_note[:500])
-                    )
+                    rewrite_shot(project_id, shot_id, RewriteShot(instruction=shot.visual.review_note[:500]))
                 except Exception as exc:  # noqa: BLE001 - 改写失败就按原来的描述生成
                     log.warning("一键生成：镜头 %s 按修改意见改写失败：%s", shot_id, exc)
             refresh_candidates(
@@ -222,8 +220,12 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
         try:
             project = store.load(project_id)
             for shot_id, future in batch_service.schedule_shots(
-                project, settings, job.shot_ids, generate,
-                lambda: job.cancel_requested or bool(job.stopped_reason), job.active,
+                project,
+                settings,
+                job.shot_ids,
+                generate,
+                lambda: job.cancel_requested or bool(job.stopped_reason),
+                job.active,
             ):
                 try:
                     completed = job.done if future.result() else job.skipped
@@ -234,7 +236,7 @@ def register(api: APIRouter, ctx: ApiContext) -> None:
                     job.stopped_reason = str(exc)
                 except HTTPException as exc:
                     job.failed.append({"shot_id": shot_id, "error": str(exc.detail)})
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - 隔离单镜头异常，继续收集其他已提交镜头的结果
                     log.warning("一键生成：镜头 %s 失败：%s", shot_id, exc)
                     job.failed.append({"shot_id": shot_id, "error": str(exc) or type(exc).__name__})
                 batch_service.progress(job)
